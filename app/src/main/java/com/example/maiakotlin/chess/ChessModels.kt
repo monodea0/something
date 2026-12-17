@@ -1,153 +1,156 @@
+
 package com.example.maiakotlin.chess
 
 enum class PlayerSide { White, Black, Random }
 
-enum class GameResult(val pgnTag: String) {
-    WhiteWins("1-0"),
-    BlackWins("0-1"),
-    Draw("1/2-1/2")
-}
-
-enum class TimePreset(val label: String, val minutes: Int, val incrementSeconds: Int) {
-    Unlimited("Unlimited", 0, 0),
-    Bullet1_0("1 + 0", 1, 0),
-    Bullet2_1("2 + 1", 2, 1),
-    Blitz3_0("3 + 0", 3, 0),
-    Blitz3_2("3 + 2", 3, 2),
-    Blitz5_0("5 + 0", 5, 0),
-    Blitz5_3("5 + 3", 5, 3),
-    Rapid10_0("10 + 0", 10, 0),
-    Rapid10_5("10 + 5", 10, 5),
-    Classical15_10("15 + 10", 15, 10),
-    Classical30_0("30 + 0", 30, 0)
+enum class TimePreset(val label: String, val initialMillis: Long, val incrementMillis: Long) {
+    Bullet1_0("1 + 0", 60_000L, 0L),
+    Blitz3_2("3 + 2", 180_000L, 2_000L),
+    Blitz5_0("5 + 0", 300_000L, 0L),
+    Rapid10_0("10 + 0", 600_000L, 0L),
+    Classical15_10("15 + 10", 900_000L, 10_000L),
+    Unlimited("∞", 0L, 0L)
 }
 
 enum class PieceRole(val symbol: Char) {
-    Pawn('P'),
-    Knight('N'),
-    Bishop('B'),
-    Rook('R'),
-    Queen('Q'),
-    King('K')
+    Pawn('p'),
+    Knight('n'),
+    Bishop('b'),
+    Rook('r'),
+    Queen('q'),
+    King('k')
 }
 
-data class ChessPiece(val role: PieceRole, val isWhite: Boolean) {
-    val fenChar: Char get() = if (isWhite) role.symbol else role.symbol.lowercaseChar()
+data class ChessPiece(
+    val isWhite: Boolean,
+    val role: PieceRole
+) {
+    fun toFenChar(): Char = if (isWhite) role.symbol.uppercaseChar() else role.symbol
 
     companion object {
         fun fromFenChar(c: Char): ChessPiece? {
             val isWhite = c.isUpperCase()
-            val role = when (c.uppercaseChar()) {
-                'P' -> PieceRole.Pawn
-                'N' -> PieceRole.Knight
-                'B' -> PieceRole.Bishop
-                'R' -> PieceRole.Rook
-                'Q' -> PieceRole.Queen
-                'K' -> PieceRole.King
+            val role = when (c.lowercaseChar()) {
+                'p' -> PieceRole.Pawn
+                'n' -> PieceRole.Knight
+                'b' -> PieceRole.Bishop
+                'r' -> PieceRole.Rook
+                'q' -> PieceRole.Queen
+                'k' -> PieceRole.King
                 else -> return null
             }
-            return ChessPiece(role, isWhite)
+            return ChessPiece(isWhite, role)
         }
     }
 }
 
 data class Square(val file: Int, val rank: Int) {
-    val index: Int get() = rank * 8 + file
-    val algebraic: String get() = "${'a' + file}${rank + 1}"
+    fun toAlgebraic(): String = "${'a' + file}${rank + 1}"
 
     companion object {
-        fun fromIndex(index: Int): Square = Square(index % 8, index / 8)
+        fun fromAlgebraic(str: String): Square? {
+            if (str.length < 2) return null
+            val f = str[0] - 'a'
+            val r = str[1] - '1'
+            if (f !in 0..7 || r !in 0..7) return null
+            return Square(f, r)
+        }
     }
 }
 
 data class BoardState(
-    val squares: List<ChessPiece?>,
-    val whiteToMove: Boolean,
-    val moveHistory: List<String>,
-    val fenHistory: List<String>
+    val pieces: Map<Square, ChessPiece> = emptyMap(),
+    val isWhiteTurn: Boolean = true,
+    val canWhiteCastleKingSide: Boolean = true,
+    val canWhiteCastleQueenSide: Boolean = true,
+    val canBlackCastleKingSide: Boolean = true,
+    val canBlackCastleQueenSide: Boolean = true,
+    val enPassantTarget: Square? = null,
+    val halfMoveClock: Int = 0,
+    val fullMoveNumber: Int = 1,
+    val ply: Int = 0,
+    val moveHistory: List<String> = emptyList(),
+    val fenHistory: List<String> = emptyList()
 ) {
-    val ply: Int get() = moveHistory.size
-
-    fun pieceAt(square: Square): ChessPiece? = squares.getOrNull(square.index)
+    fun pieceAt(square: Square): ChessPiece? = pieces[square]
 
     fun toFen(): String {
         val sb = StringBuilder()
         for (rank in 7 downTo 0) {
             var empty = 0
             for (file in 0..7) {
-                val piece = squares[rank * 8 + file]
-                if (piece == null) {
+                val p = pieces[Square(file, rank)]
+                if (p == null) {
                     empty++
                 } else {
                     if (empty > 0) {
                         sb.append(empty)
                         empty = 0
                     }
-                    sb.append(piece.fenChar)
+                    sb.append(p.toFenChar())
                 }
             }
             if (empty > 0) sb.append(empty)
             if (rank > 0) sb.append('/')
         }
-        val fullMoves = (ply / 2) + 1
-        sb.append(if (whiteToMove) " w KQkq - 0 $fullMoves" else " b KQkq - 0 $fullMoves")
+        sb.append(if (isWhiteTurn) " w " else " b ")
+        val castling = buildString {
+            if (canWhiteCastleKingSide) append('K')
+            if (canWhiteCastleQueenSide) append('Q')
+            if (canBlackCastleKingSide) append('k')
+            if (canBlackCastleQueenSide) append('q')
+        }
+        sb.append(if (castling.isEmpty()) "-" else castling)
+        sb.append(' ')
+        sb.append(enPassantTarget?.toAlgebraic() ?: "-")
+        sb.append(" $halfMoveClock $fullMoveNumber")
         return sb.toString()
     }
 
-    fun tryApplyMove(from: Square, to: Square): BoardState? {
-        val moving = pieceAt(from) ?: return null
-        if (moving.isWhite != whiteToMove) return null
-        val target = pieceAt(to)
-        if (target != null && target.isWhite == moving.isWhite) return null
-
-        val mutable = squares.toMutableList()
-        mutable[from.index] = null
-        // Auto-queen pawn promotion in V1 shell
-        val promoted = if (moving.role == PieceRole.Pawn && (to.rank == 7 || to.rank == 0)) {
-            ChessPiece(PieceRole.Queen, moving.isWhite)
-        } else {
-            moving
-        }
-        mutable[to.index] = promoted
-
-        val uci = "${from.algebraic}${to.algebraic}"
-        val nextFen = BoardState(mutable, !whiteToMove, moveHistory + uci, fenHistory).toFen()
-        return BoardState(
-            squares = mutable,
-            whiteToMove = !whiteToMove,
-            moveHistory = moveHistory + uci,
-            fenHistory = fenHistory + nextFen
-        )
-    }
-
     companion object {
-        const val INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        const val START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+        fun initial(): BoardState {
+            val b = fromFen(START_FEN)
+            return b.copy(fenHistory = listOf(START_FEN))
+        }
 
         fun fromFen(fen: String): BoardState {
-            val parts = fen.trim().split(" ")
-            val ranks = parts[0].split("/")
-            val cells = MutableList<ChessPiece?>(64) { null }
-            for (fenRankIdx in 0..7) {
-                val rank = 7 - fenRankIdx
+            val parts = fen.trim().split(Regex("\s+"))
+            val map = mutableMapOf<Square, ChessPiece>()
+            val ranks = parts.getOrNull(0)?.split('/') ?: emptyList()
+            for (rIdx in ranks.indices) {
+                val rank = 7 - rIdx
+                if (rank !in 0..7) continue
                 var file = 0
-                for (ch in ranks[fenRankIdx]) {
+                for (ch in ranks[rIdx]) {
                     if (ch.isDigit()) {
                         file += ch.digitToInt()
                     } else {
-                        cells[rank * 8 + file] = ChessPiece.fromFenChar(ch)
+                        val piece = ChessPiece.fromFenChar(ch)
+                        if (piece != null && file in 0..7) {
+                            map[Square(file, rank)] = piece
+                        }
                         file++
                     }
                 }
             }
-            val whiteTurn = parts.getOrNull(1) != "b"
+            val turn = parts.getOrNull(1)?.equals("w", ignoreCase = true) ?: true
+            val castling = parts.getOrNull(2) ?: "-"
+            val ep = parts.getOrNull(3)?.takeIf { it != "-" }?.let { Square.fromAlgebraic(it) }
+            val halfMove = parts.getOrNull(4)?.toIntOrNull() ?: 0
+            val fullMove = parts.getOrNull(5)?.toIntOrNull() ?: 1
             return BoardState(
-                squares = cells,
-                whiteToMove = whiteTurn,
-                moveHistory = emptyList(),
-                fenHistory = listOf(fen.trim())
+                pieces = map,
+                isWhiteTurn = turn,
+                canWhiteCastleKingSide = 'K' in castling,
+                canWhiteCastleQueenSide = 'Q' in castling,
+                canBlackCastleKingSide = 'k' in castling,
+                canBlackCastleQueenSide = 'q' in castling,
+                enPassantTarget = ep,
+                halfMoveClock = halfMove,
+                fullMoveNumber = fullMove
             )
         }
-
-        fun initial(): BoardState = fromFen(INITIAL_FEN)
     }
 }
