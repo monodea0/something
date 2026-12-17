@@ -1,8 +1,13 @@
 package com.example.maiakotlin.ui.screens
 
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,22 +15,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
-import com.example.maiakotlin.R
 import com.example.maiakotlin.ui.components.RatingGraph
 import com.example.maiakotlin.ui.theme.*
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 @Composable
@@ -33,6 +42,37 @@ fun ProfileScreen(
     state: AppUiState,
     onDeleteGame: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val avatarFile = remember(context) {
+        File(context.filesDir, "dea_avatar.jpg")
+    }
+    var refreshTick by remember { mutableIntStateOf(0) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(avatarFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                refreshTick++
+            }
+        }
+    }
+
+    val customBitmap: ImageBitmap? = remember(avatarFile, refreshTick) {
+        if (avatarFile.exists() && avatarFile.length() > 0L) {
+            runCatching {
+                BitmapFactory.decodeFile(avatarFile.absolutePath)?.asImageBitmap()
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+
     val peakRating = state.ratingHistory.maxOfOrNull { it.rating }?.roundToInt()
         ?: state.playerRating.roundToInt()
 
@@ -67,7 +107,7 @@ fun ProfileScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // Profile Header with Dea avatar
+        // Profile Header with working in-app gallery picker
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -76,18 +116,51 @@ fun ProfileScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(76.dp)
                         .clip(CircleShape)
                         .border(2.dp, ActiveAmber, CircleShape)
                         .padding(3.dp)
                         .clip(CircleShape)
+                        .background(ActiveAmberBg)
+                        .clickable {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.dea_avatar),
-                        contentDescription = "Dea avatar",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (customBitmap != null) {
+                        Image(
+                            bitmap = customBitmap,
+                            contentDescription = "Dea avatar",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = "D",
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ActiveAmber
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(ObsidianBg.copy(alpha = 0.88f))
+                            .border(1.dp, ActiveAmber, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = "Pick avatar",
+                            tint = ActiveAmber,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
