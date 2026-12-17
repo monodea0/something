@@ -79,7 +79,7 @@ fun SettingsScreen(
                 BoardThemePrefs.saveAndApply(context, boardTheme.copy(pieceSetName = "custom"))
                 pieceStatusText = "Imported $importedCount custom piece images"
             } else {
-                pieceStatusText = "Could not read .zip images (check wp.png..bk.png inside zip)"
+                pieceStatusText = "No piece images found inside .zip (use wp.png..bk.png)"
             }
         }
     }
