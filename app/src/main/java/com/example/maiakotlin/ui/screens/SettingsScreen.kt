@@ -50,8 +50,8 @@ import java.util.zip.ZipInputStream
 
 @Composable
 fun SettingsScreen(
-    uiState: AppUiState,
-    onToggleLadder: (Boolean) -> Unit,
+    state: AppUiState,
+    onLadderToggled: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -136,8 +136,8 @@ fun SettingsScreen(
                 )
             }
             Switch(
-                checked = uiState.ladderEnabled,
-                onCheckedChange = onToggleLadder,
+                checked = state.ladderEnabled,
+                onCheckedChange = onLadderToggled,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color(0xFF14110E),
                     checkedTrackColor = amberAccent,
