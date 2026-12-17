@@ -19,14 +19,9 @@ import kotlin.math.min
 import kotlin.random.Random
 
 /**
- * Maia ONNX runner with automatic asset lookup + fallback heuristic policy so games
- * always play cleanly even before you drop a `.onnx` model into `app/src/main/assets/maia/`.
- *
- * Supported asset names in `assets/maia/` (checked in order):
- *  - `maia2.onnx` / `maia3.onnx` / `maia_rapid.onnx` / `maia.onnx`
- *  - Or any `.onnx` file inside `assets/maia/`
+ * Unified Maia engine runner (alias `MaiaEngine` kept for AppViewModel compatibility).
  */
-class MaiaOnnxEngine(private val context: Context) {
+class MaiaOnnxEngine(private val context: Context? = null) {
 
     private var ortEnv: OrtEnvironment? = null
     private var ortSession: OrtSession? = null
@@ -43,13 +38,18 @@ class MaiaOnnxEngine(private val context: Context) {
         return ortSession != null
     }
 
+    fun shouldMaiaAcceptDraw(board: BoardState): Boolean {
+        return board.halfMoveClock >= 50 || ChessRules.isInsufficientMaterial(board)
+    }
+
     private fun ensureInitialized() {
+        val ctx = context ?: return
         if (loadAttempted) return
         loadAttempted = true
 
-        val candidateAsset = findModelAsset() ?: return
+        val candidateAsset = findModelAsset(ctx) ?: return
         runCatching {
-            val modelFile = copyAssetToCache(candidateAsset)
+            val modelFile = copyAssetToCache(ctx, candidateAsset)
             val env = OrtEnvironment.getEnvironment()
             val opts = OrtSession.SessionOptions()
             opts.setIntraOpNumThreads(2)
@@ -60,7 +60,7 @@ class MaiaOnnxEngine(private val context: Context) {
         }
     }
 
-    private fun findModelAsset(): String? {
+    private fun findModelAsset(ctx: Context): String? {
         val preferred = listOf(
             "maia/maia3.onnx",
             "maia/maia2.onnx",
@@ -68,23 +68,23 @@ class MaiaOnnxEngine(private val context: Context) {
             "maia/maia.onnx"
         )
         for (path in preferred) {
-            if (assetExists(path)) return path
+            if (assetExists(ctx, path)) return path
         }
-        val listed = runCatching { context.assets.list("maia") }.getOrNull().orEmpty()
+        val listed = runCatching { ctx.assets.list("maia") }.getOrNull().orEmpty()
         val firstOnnx = listed.firstOrNull { it.lowercase(Locale.US).endsWith(".onnx") }
         return firstOnnx?.let { "maia/$it" }
     }
 
-    private fun assetExists(assetPath: String): Boolean {
+    private fun assetExists(ctx: Context, assetPath: String): Boolean {
         return runCatching {
-            context.assets.open(assetPath).use { true }
+            ctx.assets.open(assetPath).use { true }
         }.getOrDefault(false)
     }
 
-    private fun copyAssetToCache(assetPath: String): File {
-        val outFile = File(context.cacheDir, assetPath.substringAfterLast('/'))
+    private fun copyAssetToCache(ctx: Context, assetPath: String): File {
+        val outFile = File(ctx.cacheDir, assetPath.substringAfterLast('/'))
         if (outFile.exists() && outFile.length() > 0L) return outFile
-        context.assets.open(assetPath).use { input ->
+        ctx.assets.open(assetPath).use { input ->
             FileOutputStream(outFile).use { output ->
                 input.copyTo(output)
             }
@@ -92,11 +92,6 @@ class MaiaOnnxEngine(private val context: Context) {
         return outFile
     }
 
-    /**
-     * Picks a legal move for [board] at [targetElo].
-     * When an ONNX model is present, runs inference and maps output policy logits onto
-     * legal UCI moves; otherwise uses an Elo-scaled positional/tactical policy.
-     */
     fun chooseMove(board: BoardState, targetElo: Int): MoveSpec? {
         val legalMoves = ChessRules.generateLegalMoves(board)
         if (legalMoves.isEmpty()) return null
@@ -124,7 +119,6 @@ class MaiaOnnxEngine(private val context: Context) {
             val inputNames = session.inputNames
             if (inputNames.isEmpty()) return@runCatching null
 
-            // 18x8x8 board tensor (12 piece planes + 6 state planes)
             val boardData = encodeBoardPlanes(board)
             val boardTensor = OnnxTensor.createTensor(
                 env,
@@ -133,10 +127,8 @@ class MaiaOnnxEngine(private val context: Context) {
             )
 
             val feeds = mutableMapOf<String, OnnxTensor>()
-            val primaryInput = inputNames.first()
-            feeds[primaryInput] = boardTensor
+            feeds[inputNames.first()] = boardTensor
 
-            // Optional Elo rating input if model expects a second input
             val secondInput = inputNames.drop(1).firstOrNull()
             var eloTensor: OnnxTensor? = null
             if (secondInput != null) {
@@ -169,7 +161,6 @@ class MaiaOnnxEngine(private val context: Context) {
     }
 
     private fun encodeBoardPlanes(board: BoardState): FloatArray {
-        // 18 planes * 64 squares = 1152 floats
         val planes = FloatArray(18 * 64)
         val turnIsWhite = board.isWhiteTurn
 
@@ -192,9 +183,7 @@ class MaiaOnnxEngine(private val context: Context) {
             }
         }
 
-        // Plane 12: side to move
         val sideVal = if (turnIsWhite) 1f else 0f
-        // Plane 13..16: castling rights from current player perspective
         val kSide = if (turnIsWhite) board.canWhiteCastleKingSide else board.canBlackCastleKingSide
         val qSide = if (turnIsWhite) board.canWhiteCastleQueenSide else board.canBlackCastleQueenSide
         val oppKSide = if (turnIsWhite) board.canBlackCastleKingSide else board.canWhiteCastleKingSide
@@ -215,10 +204,7 @@ class MaiaOnnxEngine(private val context: Context) {
     private fun extractFloatArray(raw: Any?): FloatArray? {
         return when (raw) {
             is FloatArray -> raw
-            is Array<*> -> {
-                val first = raw.firstOrNull()
-                if (first is FloatArray) first else null
-            }
+            is Array<*> -> raw.firstOrNull() as? FloatArray
             else -> null
         }
     }
@@ -228,16 +214,12 @@ class MaiaOnnxEngine(private val context: Context) {
         legalMoves: List<MoveSpec>,
         targetElo: Int
     ): MoveSpec {
-        // Map each legal move to a deterministic index inside the logit vector
         val scored = legalMoves.map { move ->
-            val uci = move.toUci()
-            val idx = uciToPolicyIndex(uci, logits.size)
-            val logit = logits[idx]
+            val idx = uciToPolicyIndex(move.toUci(), logits.size)
             val promoBonus = if (move.promotion == PieceRole.Queen) 1.5f else 0f
-            move to (logit + promoBonus)
+            move to (logits[idx] + promoBonus)
         }
 
-        // Higher Elo -> sharper (lower temperature) selection
         val temperature = when {
             targetElo >= 2000 -> 0.25
             targetElo >= 1500 -> 0.55
@@ -279,28 +261,18 @@ class MaiaOnnxEngine(private val context: Context) {
             val next = ChessRules.applyMoveUnchecked(board, move)
             var score = 0.0
 
-            // Material gain on capture
             val victim = board.pieceAt(move.to)
-            if (victim != null) {
-                score += pieceValue(victim.role) * 10.0
-            }
+            if (victim != null) score += pieceValue(victim.role) * 10.0
+            if (move.promotion != null) score += pieceValue(move.promotion) * 9.0
 
-            // Promotion bonus
-            if (move.promotion != null) {
-                score += pieceValue(move.promotion) * 9.0
-            }
-
-            // Center control for knights/pawns early
             val centerDist = kotlin.math.abs(move.to.file - 3.5) + kotlin.math.abs(move.to.rank - 3.5)
             score += (7.0 - centerDist) * 1.4
 
-            // Check & checkmate bonuses
             val oppWhite = !board.isWhiteTurn
             if (ChessRules.isInCheck(next, oppWhite)) {
                 score += if (ChessRules.generateLegalMoves(next).isEmpty()) 1000.0 else 3.5
             }
 
-            // Penalize moving into a square attacked by enemy pawn
             if (ChessRules.isSquareAttacked(next, move.to, byWhite = oppWhite)) {
                 val movedPiece = board.pieceAt(move.from)
                 if (movedPiece != null && movedPiece.role != PieceRole.Pawn) {
@@ -308,7 +280,6 @@ class MaiaOnnxEngine(private val context: Context) {
                 }
             }
 
-            // Small human-like jitter scaled inversely with ELO
             val noiseScale = ((2400 - targetElo.coerceIn(600, 2400)) / 1800.0) * 12.0 + 1.5
             score += Random.nextDouble(-noiseScale, noiseScale)
 
@@ -334,3 +305,5 @@ class MaiaOnnxEngine(private val context: Context) {
         ortEnv = null
     }
 }
+
+typealias MaiaEngine = MaiaOnnxEngine
