@@ -3,6 +3,12 @@ package com.example.maiakotlin.chess
 
 enum class PlayerSide { White, Black, Random }
 
+enum class GameResult(val pgnTag: String) {
+    WhiteWin("1-0"),
+    BlackWin("0-1"),
+    Draw("1/2-1/2")
+}
+
 enum class TimePreset(val label: String, val initialMillis: Long, val incrementMillis: Long) {
     Bullet1_0("1 + 0", 60_000L, 0L),
     Blitz3_2("3 + 2", 180_000L, 2_000L),
@@ -72,7 +78,16 @@ data class BoardState(
     val moveHistory: List<String> = emptyList(),
     val fenHistory: List<String> = emptyList()
 ) {
+    // Compatibility alias for AppViewModel
+    val whiteToMove: Boolean
+        get() = isWhiteTurn
+
     fun pieceAt(square: Square): ChessPiece? = pieces[square]
+
+    fun tryApplyMove(from: Square, to: Square, promotion: PieceRole? = null): BoardState? {
+        val legal = ChessRules.findLegalMove(this, from, to, promotion) ?: return null
+        return ChessRules.applyMoveUnchecked(this, legal)
+    }
 
     fun toFen(): String {
         val sb = StringBuilder()
@@ -109,6 +124,7 @@ data class BoardState(
 
     companion object {
         const val START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        const val INITIAL_FEN = START_FEN
 
         fun initial(): BoardState {
             val b = fromFen(START_FEN)
@@ -116,7 +132,7 @@ data class BoardState(
         }
 
         fun fromFen(fen: String): BoardState {
-            val parts = fen.trim().split(Regex("\s+"))
+            val parts = fen.trim().split(Regex("\\s+"))
             val map = mutableMapOf<Square, ChessPiece>()
             val ranks = parts.getOrNull(0)?.split('/') ?: emptyList()
             for (rIdx in ranks.indices) {
