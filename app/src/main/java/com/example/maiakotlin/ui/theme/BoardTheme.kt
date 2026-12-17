@@ -1,13 +1,21 @@
 package com.example.maiakotlin.ui.theme
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import com.example.maiakotlin.chess.ChessPiece
+import java.io.File
 
 data class BoardTheme(
-    val lightTileColor: Color = Color(0xFFF0D9B5),
-    val darkTileColor: Color = Color(0xFFB58863),
-    val pieceSetName: String = "cburnett" // Default Lichess set name
+    val lightTileColor: Color = Color(0xFF4A4238),
+    val darkTileColor: Color = Color(0xFF231F1C),
+    val pieceSetName: String = "cburnett"
 )
 
 object BoardThemePrefs {
@@ -16,10 +24,23 @@ object BoardThemePrefs {
     private const val KEY_DARK_TILE = "dark_tile_argb"
     private const val KEY_PIECE_SET = "piece_set_name"
 
+    var currentTheme by mutableStateOf(
+        BoardTheme(
+            lightTileColor = Color(0xFF4A4238),
+            darkTileColor = Color(0xFF231F1C),
+            pieceSetName = "cburnett"
+        )
+    )
+        private set
+
+    fun init(context: Context) {
+        currentTheme = load(context)
+    }
+
     fun load(context: Context): BoardTheme {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val defaultLight = Color(0xFFF0D9B5).toArgb()
-        val defaultDark = Color(0xFFB58863).toArgb()
+        val defaultLight = Color(0xFF4A4238).toArgb()
+        val defaultDark = Color(0xFF231F1C).toArgb()
 
         val lightArgb = prefs.getInt(KEY_LIGHT_TILE, defaultLight)
         val darkArgb = prefs.getInt(KEY_DARK_TILE, defaultDark)
@@ -32,12 +53,34 @@ object BoardThemePrefs {
         )
     }
 
-    fun save(context: Context, theme: BoardTheme) {
+    fun saveAndApply(context: Context, theme: BoardTheme) {
+        currentTheme = theme
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putInt(KEY_LIGHT_TILE, theme.lightTileColor.toArgb())
             .putInt(KEY_DARK_TILE, theme.darkTileColor.toArgb())
             .putString(KEY_PIECE_SET, theme.pieceSetName)
             .apply()
+    }
+
+    fun customPieceBitmap(context: Context, piece: ChessPiece): ImageBitmap? {
+        if (currentTheme.pieceSetName != "custom") return null
+        val sidePrefix = if (piece.isWhite) "w" else "b"
+        val roleChar = piece.role.symbol.lowercaseChar()
+        val baseStem = "$sidePrefix$roleChar"
+        val dir = File(context.filesDir, "piece_sets/custom")
+        if (!dir.exists()) return null
+
+        val candidates = listOf(
+            File(dir, "$baseStem.png"),
+            File(dir, "$baseStem.webp"),
+            File(dir, "$baseStem.jpg"),
+            File(dir, "${piece.toFenChar()}.png"),
+            File(dir, "${piece.toFenChar().lowercaseChar()}.png")
+        )
+        val file = candidates.firstOrNull { it.exists() && it.length() > 0L } ?: return null
+        return runCatching {
+            BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+        }.getOrNull()
     }
 }
