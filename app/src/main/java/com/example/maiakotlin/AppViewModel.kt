@@ -55,7 +55,7 @@ data class AppUiState(
     val playerRating: Float = 1500f,
     val ratingDeviation: Float = 180f,
     val recentGames: List<CompletedGameSummary> = emptyList(),
-    val ratingHistory: List<RatingPoint> = listOf(RatingPoint(0, 1500f)),
+    val ratingHistory: List<RatingPoint> = listOf(RatingPoint(0L, 1500.0, 180.0)),
     val soundEnabled: Boolean = true,
     val showCoordinates: Boolean = true,
     val showLegalHints: Boolean = true
@@ -102,7 +102,7 @@ class AppViewModel(
             playerRating = defaultRating,
             ratingDeviation = 180f,
             recentGames = emptyList(),
-            ratingHistory = listOf(RatingPoint(0, defaultRating))
+            ratingHistory = listOf(RatingPoint(0L, defaultRating.toDouble(), 180.0))
         )
     }
 
@@ -333,7 +333,7 @@ class AppViewModel(
         }
 
         val nextHistory = if (uiState.rated || uiState.ladderEnabled) {
-            uiState.ratingHistory + RatingPoint(uiState.ratingHistory.size, nextRating)
+            uiState.ratingHistory + RatingPoint(uiState.ratingHistory.size.toLong(), nextRating.toDouble(), uiState.ratingDeviation.toDouble())
         } else {
             uiState.ratingHistory
         }
@@ -438,7 +438,7 @@ class AppViewModel(
     }
 
     fun resetProgress() {
-        val freshHistory = listOf(RatingPoint(0, 1500f))
+        val freshHistory = listOf(RatingPoint(0L, 1500.0, 180.0))
         uiState = uiState.copy(
             playerRating = 1500f,
             ratingDeviation = 180f,
