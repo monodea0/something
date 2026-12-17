@@ -1,9 +1,13 @@
 package com.example.maiakotlin.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -12,17 +16,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
-import com.example.maiakotlin.chess.PlayerSide
-import com.example.maiakotlin.chess.TimePreset
+import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
 import kotlin.math.roundToInt
 
@@ -44,127 +48,167 @@ fun HomeScreen(
         TimePreset.Unlimited
     )
 
+    // Tracks which recent game is currently being previewed on the mini board
+    var previewedGameId by remember { mutableStateOf<String?>(null) }
+    val previewedGame = state.recentGames.find { it.id == previewedGameId }
+    val miniBoardState = remember(previewedGame?.fen) {
+        if (previewedGame != null) {
+            runCatching { BoardState.fromFen(previewedGame.fen) }.getOrElse { BoardState.initial() }
+        } else {
+            BoardState.initial()
+        }
+    }
+
+    val glassBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.08f),
+            Color.White.copy(alpha = 0.03f)
+        )
+    )
+    val glassBorderBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.20f),
+            Color.White.copy(alpha = 0.04f)
+        )
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBg)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(top = 28.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(28.dp)
+            .padding(horizontal = 20.dp)
+            .padding(top = 24.dp, bottom = 120.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // Minimal editorial header
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "Maia",
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary,
-                letterSpacing = (-1).sp
-            )
-            Text(
-                text = if (state.ladderEnabled) {
-                    "Ladder • ${state.playerRating.roundToInt()} Elo"
-                } else {
-                    "Custom • Maia ${state.targetElo}"
-                },
-                fontSize = 15.sp,
-                color = TextMuted
-            )
-        }
+        // Header + Clickable Rated / Unrated pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Maia",
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    letterSpacing = (-1).sp
+                )
+                Text(
+                    text = if (state.ladderEnabled) {
+                        "Glicko-2 • ${state.playerRating.roundToInt()}"
+                    } else {
+                        "Custom • ${state.targetElo}"
+                    },
+                    fontSize = 13.sp,
+                    color = TextMuted
+                )
+            }
 
-        // Open-canvas side picker (no card box)
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = "SIDE",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextMuted,
-                letterSpacing = 1.6.sp
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(if (state.ladderEnabled) ActiveAmberBg else PillSurface)
+                    .border(
+                        width = 1.dp,
+                        color = if (state.ladderEnabled) ActiveAmber else PillBorder,
+                        shape = RoundedCornerShape(24.dp)
+                    )
+                    .clickable { onLadderToggled(!state.ladderEnabled) }
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
-                PlayerSide.entries.forEach { side ->
-                    val selected = state.sideChoice == side
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (selected) ActiveAmberBg else PillSurface)
-                            .border(
-                                width = 1.dp,
-                                color = if (selected) ActiveAmber else Color.Transparent,
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                            .clickable { onSideChanged(side) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when (side) {
-                                            PlayerSide.White -> Color(0xFFF3EFEA)
-                                            PlayerSide.Black -> Color(0xFF151310)
-                                            PlayerSide.Random -> ActiveAmber
-                                        }
-                                    )
-                                    .border(1.dp, TextMuted.copy(alpha = 0.4f), CircleShape)
-                            )
-                            Text(
-                                text = side.name,
-                                fontSize = 14.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) ActiveAmber else TextPrimary
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = if (state.ladderEnabled) "Rated" else "Unrated",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (state.ladderEnabled) ActiveAmber else TextPrimary
+                )
             }
         }
 
-        // Time control pill row
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = "TIME CONTROL",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextMuted,
-                letterSpacing = 1.6.sp
-            )
-            Row(
+        // Expanding slider when switched to Unrated
+        AnimatedVisibility(
+            visible = !state.ladderEnabled,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(glassBrush)
+                    .border(1.dp, glassBorderBrush, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                quickPresets.forEach { preset ->
-                    val selected = state.timePreset == preset
-                    val label = if (preset == TimePreset.Unlimited) "∞" else preset.label.replace(" ", "")
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(if (selected) ActiveAmberBg else PillSurface)
-                            .border(
-                                width = 1.dp,
-                                color = if (selected) ActiveAmber else Color.Transparent,
-                                shape = RoundedCornerShape(24.dp)
-                            )
-                            .clickable { onTimePresetChanged(preset) }
-                            .padding(horizontal = 18.dp, vertical = 12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Opponent rating", fontSize = 13.sp, color = TextMuted)
+                    Text(
+                        "${state.targetElo}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ActiveAmber
+                    )
+                }
+                Slider(
+                    value = state.targetElo.toFloat(),
+                    onValueChange = { onEloChanged(it.roundToInt()) },
+                    valueRange = 600f..2600f,
+                    steps = 19,
+                    colors = SliderDefaults.colors(
+                        thumbColor = ActiveAmber,
+                        activeTrackColor = ActiveAmber,
+                        inactiveTrackColor = PillSurface
+                    )
+                )
+            }
+        }
+
+        // Side Selector Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PlayerSide.entries.forEach { side ->
+                val selected = state.sideChoice == side
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) ActiveAmberBg else PillSurface)
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) ActiveAmber else Color.Transparent,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .clickable { onSideChanged(side) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when (side) {
+                                        PlayerSide.White -> Color(0xFFF3EFEA)
+                                        PlayerSide.Black -> Color(0xFF151310)
+                                        PlayerSide.Random -> ActiveAmber
+                                    }
+                                )
+                                .border(1.dp, TextMuted.copy(alpha = 0.4f), CircleShape)
+                        )
                         Text(
-                            text = label,
-                            fontSize = 14.sp,
+                            text = side.name,
+                            fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (selected) ActiveAmber else TextPrimary
                         )
@@ -173,83 +217,255 @@ fun HomeScreen(
             }
         }
 
-        // Ladder toggle & optional slider directly on background
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        // Split Row: Vertical Glassmorphic Time Controls + Interactive Mini Board
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            // Vertical glassmorphic time controls
+            Column(
+                modifier = Modifier.width(104.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "TIME",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextMuted,
+                    letterSpacing = 1.5.sp,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+                quickPresets.forEach { preset ->
+                    val selected = state.timePreset == preset
+                    val label = if (preset == TimePreset.Unlimited) "∞" else preset.label.replace(" ", "")
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                brush = if (selected) {
+                                    Brush.verticalGradient(
+                                        listOf(ActiveAmber.copy(alpha = 0.25f), ActiveAmberBg)
+                                    )
+                                } else {
+                                    glassBrush
+                                }
+                            )
+                            .border(
+                                width = 1.dp,
+                                brush = if (selected) {
+                                    Brush.verticalGradient(listOf(ActiveAmber, ActiveAmber.copy(alpha = 0.5f)))
+                                } else {
+                                    glassBorderBrush
+                                },
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .clickable { onTimePresetChanged(preset) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) ActiveAmber else TextPrimary
+                        )
+                    }
+                }
+            }
+
+            // Right side: Mini Board (Tap to Play / Shows History End Preview)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Ranked Ladder",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary
+                        text = if (previewedGame != null) "END PREVIEW" else "TAP TO PLAY",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (previewedGame != null) ActiveAmber else TextMuted,
+                        letterSpacing = 1.5.sp
                     )
+                    if (previewedGame != null) {
+                        Text(
+                            text = "Reset",
+                            fontSize = 11.sp,
+                            color = ActiveAmber,
+                            modifier = Modifier.clickable { previewedGameId = null }
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(
+                            width = 1.5.dp,
+                            color = if (previewedGame != null) ActiveAmber.copy(alpha = 0.7f) else PillBorder,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .clickable { onStartGame() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    MiniBoardPreview(
+                        board = miniBoardState,
+                        flipped = state.sideChoice == PlayerSide.Black
+                    )
+
+                    if (previewedGame == null) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(ObsidianBg.copy(alpha = 0.72f))
+                                .border(1.dp, ActiveAmber, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Start Game",
+                                tint = ActiveAmber,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (previewedGame != null) {
                     Text(
-                        text = "Auto-match opponent to your Glicko-2",
+                        text = "${previewedGame.title} • ${previewedGame.resultLabel}",
                         fontSize = 12.sp,
                         color = TextMuted
                     )
                 }
-                Switch(
-                    checked = state.ladderEnabled,
-                    onCheckedChange = onLadderToggled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = ObsidianBg,
-                        checkedTrackColor = ActiveAmber,
-                        uncheckedThumbColor = TextMuted,
-                        uncheckedTrackColor = PillSurface
-                    )
-                )
             }
+        }
 
-            if (!state.ladderEnabled) {
-                Column(modifier = Modifier.padding(top = 6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Opponent strength", fontSize = 13.sp, color = TextMuted)
-                        Text("${state.targetElo}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ActiveAmber)
-                    }
-                    Slider(
-                        value = state.targetElo.toFloat(),
-                        onValueChange = { onEloChanged(it.roundToInt()) },
-                        valueRange = 600f..2600f,
-                        steps = 19,
-                        colors = SliderDefaults.colors(
-                            thumbColor = ActiveAmber,
-                            activeTrackColor = ActiveAmber,
-                            inactiveTrackColor = PillSurface
-                        )
+        // Game History Section (tap any item to preview its final board state)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "GAME HISTORY",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextMuted,
+                letterSpacing = 1.6.sp
+            )
+
+            if (state.recentGames.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(glassBrush)
+                        .border(1.dp, glassBorderBrush, RoundedCornerShape(16.dp))
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = "No games played yet. Tap the board to start.",
+                        fontSize = 13.sp,
+                        color = TextMuted
                     )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.recentGames.take(6).forEach { game ->
+                        val isPreviewing = game.id == previewedGameId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (isPreviewing) ActiveAmberBg else PillSurface)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isPreviewing) ActiveAmber else Color.Transparent,
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable {
+                                    previewedGameId = if (isPreviewing) null else game.id
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = game.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isPreviewing) ActiveAmber else TextPrimary
+                                )
+                                Text(
+                                    text = game.dateLabel,
+                                    fontSize = 11.sp,
+                                    color = TextMuted
+                                )
+                            }
+                            Text(
+                                text = game.resultLabel,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isPreviewing) ActiveAmber else TextMuted
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(8.dp))
+@Composable
+private fun MiniBoardPreview(
+    board: BoardState,
+    flipped: Boolean
+) {
+    val lightSquare = Color(0xFFDFC8A2)
+    val darkSquare = Color(0xFF8C6A4A)
 
-        // Primary amber Play pill
-        Button(
-            onClick = onStartGame,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(58.dp),
-            shape = RoundedCornerShape(29.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = ActiveAmber,
-                contentColor = Color(0xFF1B1406)
-            )
-        ) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "Start Game",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
+    Column(modifier = Modifier.fillMaxSize()) {
+        for (row in 0..7) {
+            val rank = if (flipped) row else 7 - row
+            Row(modifier = Modifier.weight(1f)) {
+                for (col in 0..7) {
+                    val file = if (flipped) 7 - col else col
+                    val sq = Square(file, rank)
+                    val isLight = (file + rank) % 2 == 1
+                    val piece = board.pieceAt(sq)
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(if (isLight) lightSquare else darkSquare),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (piece != null) {
+                            Text(
+                                text = miniPieceUnicode(piece),
+                                fontSize = 13.sp,
+                                color = if (piece.isWhite) Color.White else Color(0xFF1A1A1A)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+private fun miniPieceUnicode(piece: ChessPiece): String = when (piece.role) {
+    PieceRole.King -> if (piece.isWhite) "♔" else "♚"
+    PieceRole.Queen -> if (piece.isWhite) "♕" else "♛"
+    PieceRole.Rook -> if (piece.isWhite) "♖" else "♜"
+    PieceRole.Bishop -> if (piece.isWhite) "♗" else "♝"
+    PieceRole.Knight -> if (piece.isWhite) "♘" else "♞"
+    PieceRole.Pawn -> if (piece.isWhite) "♙" else "♟"
 }
