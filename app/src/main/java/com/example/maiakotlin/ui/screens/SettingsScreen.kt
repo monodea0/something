@@ -1,68 +1,296 @@
 package com.example.maiakotlin.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
-import com.example.maiakotlin.ui.theme.*
+import com.example.maiakotlin.ui.components.BoardCustomizerDialog
+import com.example.maiakotlin.ui.theme.BoardTheme
+import com.example.maiakotlin.ui.theme.BoardThemePrefs
+import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipInputStream
 
 @Composable
 fun SettingsScreen(
-    state: AppUiState,
-    onLadderToggled: (Boolean) -> Unit
+    uiState: AppUiState,
+    onToggleLadder: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    var boardTheme by remember { mutableStateOf(BoardThemePrefs.load(context)) }
+    var showColorMixer by remember { mutableStateOf(false) }
+    var pieceStatusText by remember {
+        mutableStateOf(
+            if (boardTheme.pieceSetName == "custom") {
+                "Custom Lichess piece set imported"
+            } else {
+                "Default set (${boardTheme.pieceSetName}) • Tap to import .zip"
+            }
+        )
+    }
+
+    val zipPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val importedCount = importPieceSetZip(context.applicationContext, uri)
+            if (importedCount > 0) {
+                val updated = boardTheme.copy(pieceSetName = "custom")
+                boardTheme = updated
+                BoardThemePrefs.save(context, updated)
+                pieceStatusText = "Imported $importedCount custom piece images"
+            } else {
+                pieceStatusText = "No valid piece images found in archive"
+            }
+        }
+    }
+
+    if (showColorMixer) {
+        BoardCustomizerDialog(
+            currentTheme = boardTheme,
+            onThemeChanged = { updated ->
+                boardTheme = updated
+                BoardThemePrefs.save(context, updated)
+            },
+            onDismiss = { showColorMixer = false }
+        )
+    }
+
+    val obsidianBg = Color(0xFF0A0908)
+    val amberAccent = Color(0xFFF5B041)
+    val dividerColor = Color(0xFF231F1B)
+
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBg)
-            .statusBarsPadding()
-            .padding(horizontal = 24.dp)
-            .padding(top = 28.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+            .background(obsidianBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Text(
             text = "Settings",
-            fontSize = 36.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-            letterSpacing = (-1).sp
+            color = Color(0xFFF4EFEA),
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Bold
         )
 
+        // Glicko-2 Ladder toggle
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Glicko-2 Ladder", fontSize = 16.sp, color = TextPrimary)
-                Text("Track ratings automatically", fontSize = 12.sp, color = TextMuted)
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Glicko-2 Ladder",
+                    color = Color(0xFFF4EFEA),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Track ratings automatically",
+                    color = Color(0xFF9E958C),
+                    fontSize = 13.sp
+                )
             }
             Switch(
-                checked = state.ladderEnabled,
-                onCheckedChange = onLadderToggled,
+                checked = uiState.ladderEnabled,
+                onCheckedChange = onToggleLadder,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = ObsidianBg,
-                    checkedTrackColor = ActiveAmber,
-                    uncheckedThumbColor = TextMuted,
-                    uncheckedTrackColor = PillSurface
+                    checkedThumbColor = Color(0xFF14110E),
+                    checkedTrackColor = amberAccent,
+                    uncheckedThumbColor = Color(0xFFB7AEA4),
+                    uncheckedTrackColor = Color(0xFF2B2622)
                 )
             )
         }
 
-        HorizontalDivider(color = PillBorder)
+        HorizontalDivider(color = dividerColor, thickness = 1.dp)
 
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Engine", fontSize = 16.sp, color = TextPrimary)
-            Text("Maia-3 local runner (shell stub active)", fontSize = 12.sp, color = TextMuted)
+        // Board Tile Color Mixer row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showColorMixer = true }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f).padding(end = 12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Palette,
+                    contentDescription = "Board Colors",
+                    tint = amberAccent,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.padding(start = 12.dp)) {
+                    Text(
+                        text = "Board Tile Colors",
+                        color = Color(0xFFF4EFEA),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Customize light & dark squares",
+                        color = Color(0xFF9E958C),
+                        fontSize = 13.sp
+                    )
+                }
+            }
+
+            // Mini swatch badge showing current light/dark tiles
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Transparent,
+                modifier = Modifier.size(width = 44.dp, height = 28.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .background(boardTheme.lightTileColor)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .background(boardTheme.darkTileColor)
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+        // Import Chess Pieces (.zip) row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { zipPickerLauncher.launch("application/zip") }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f).padding(end = 12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.FolderOpen,
+                    contentDescription = "Import Pieces",
+                    tint = amberAccent,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.padding(start = 12.dp)) {
+                    Text(
+                        text = "Import Chess Pieces",
+                        color = Color(0xFFF4EFEA),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = pieceStatusText,
+                        color = Color(0xFF9E958C),
+                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+        // Engine info row
+        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            Text(
+                text = "Engine",
+                color = Color(0xFFF4EFEA),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Maia-3 local runner (shell stub active)",
+                color = Color(0xFF9E958C),
+                fontSize = 13.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(84.dp))
+    }
+}
+
+private fun importPieceSetZip(context: android.content.Context, zipUri: Uri): Int {
+    val destDir = File(context.filesDir, "piece_sets/custom").apply { mkdirs() }
+    var imported = 0
+    runCatching {
+        context.contentResolver.openInputStream(zipUri)?.use { inputStream ->
+            ZipInputStream(inputStream).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val baseName = File(entry.name).name.lowercase()
+                        if (baseName.endsWith(".png") || baseName.endsWith(".webp") || baseName.endsWith(".jpg")) {
+                            val outFile = File(destDir, baseName)
+                            FileOutputStream(outFile).use { out ->
+                                zip.copyTo(out)
+                            }
+                            imported++
+                        }
+                    }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                }
+            }
         }
     }
+    return imported
 }
