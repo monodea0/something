@@ -1,112 +1,188 @@
 package com.example.maiakotlin
 
-import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.maiakotlin.chess.*
+import com.example.maiakotlin.chess.BoardState
+import com.example.maiakotlin.chess.ChessRules
+import com.example.maiakotlin.chess.GameResult
+import com.example.maiakotlin.chess.PieceRole
+import com.example.maiakotlin.chess.PlayerSide
+import com.example.maiakotlin.chess.Square
+import com.example.maiakotlin.chess.TimePreset
 import com.example.maiakotlin.engine.MaiaEngine
-import com.example.maiakotlin.rating.Glicko2Manager
-import com.example.maiakotlin.rating.RatingPoint
-import com.example.maiakotlin.session.RecentSession
 import com.example.maiakotlin.session.SessionRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.random.Random
+import kotlin.math.roundToInt
+
+data class RatingPoint(
+    val gameIndex: Int,
+    val rating: Float
+)
+
+data class CompletedGameSummary(
+    val id: String,
+    val title: String,
+    val resultLabel: String,
+    val dateLabel: String,
+    val pgn: String
+)
 
 data class AppUiState(
-    val sideChoice: PlayerSide = PlayerSide.White,
+    val selectedTab: Int = 0,
+    val rated: Boolean = false,
     val targetElo: Int = 1500,
-    val timePreset: TimePreset = TimePreset.Rapid10_0,
-    val ladderEnabled: Boolean = true,
-    val playerRating: Double = 1500.0,
-    val ratingHistory: List<RatingPoint> = emptyList(),
+    val preferredSide: PlayerSide = PlayerSide.White,
+    val selectedTime: TimePreset = TimePreset.Rapid10_0,
     val board: BoardState = BoardState.initial(),
     val viewedPly: Int = 0,
     val selectedSquare: Square? = null,
     val playerIsWhite: Boolean = true,
-    val boardFlipped: Boolean = false,
-    val isMaiaThinking: Boolean = false,
-    val statusBanner: String = "Ready",
+    val gameActive: Boolean = false,
     val gameResult: GameResult? = null,
-    val recentGames: List<RecentSession> = emptyList()
+    val statusBanner: String = "Tap board to start",
+    val isMaiaThinking: Boolean = false,
+    val whiteTimeMillis: Long = TimePreset.Rapid10_0.initialMillis,
+    val blackTimeMillis: Long = TimePreset.Rapid10_0.initialMillis,
+    val playerRating: Float = 1500f,
+    val ratingDeviation: Float = 180f,
+    val recentGames: List<CompletedGameSummary> = emptyList(),
+    val ratingHistory: List<RatingPoint> = listOf(RatingPoint(0, 1500f)),
+    val soundEnabled: Boolean = true,
+    val showCoordinates: Boolean = true,
+    val showLegalHints: Boolean = true
 )
 
-class AppViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = SessionRepository(application.filesDir)
-    private val glicko = Glicko2Manager(application)
-    private val maiaEngine = MaiaEngine(application)
+class AppViewModel(
+    private val repository: SessionRepository,
+    private val maiaEngine: MaiaEngine = MaiaEngine()
+) : ViewModel() {
 
-    var uiState by mutableStateOf(
-        AppUiState(
-            playerRating = glicko.currentRating,
-            ratingHistory = glicko.history,
-            recentGames = repository.listRecent()
-        )
-    )
+    var uiState by mutableStateOf(loadInitialState())
         private set
 
-    fun setSideChoice(side: PlayerSide) {
-        uiState = uiState.copy(sideChoice = side)
+    private var clockJob: Job? = null
+
+    init {
+        startClockLoop()
+    }
+
+    private fun loadInitialState(): AppUiState {
+        val prefs = repository.loadPrefs()
+        val active = repository.loadActiveGame()
+        val history = repository.loadHistory()
+        val points = repository.loadRatingHistory().ifEmpty {
+            listOf(RatingPoint(0, prefs.playerRating))
+        }
+
+        val restoredBoard = active?.board ?: BoardState.initial()
+        val restoredActive = active != null && active.gameResult == null
+
+        return AppUiState(
+            selectedTab = 0,
+            rated = prefs.rated,
+            targetElo = prefs.targetElo,
+            preferredSide = prefs.preferredSide,
+            selectedTime = prefs.selectedTime,
+            board = restoredBoard,
+            viewedPly = restoredBoard.ply,
+            playerIsWhite = active?.playerIsWhite ?: (prefs.preferredSide != PlayerSide.Black),
+            gameActive = restoredActive,
+            gameResult = active?.gameResult,
+            statusBanner = if (restoredActive) {
+                if (restoredBoard.whiteToMove == (active?.playerIsWhite ?: true)) "Your turn" else "Maia is thinking..."
+            } else {
+                "Tap board to start"
+            },
+            whiteTimeMillis = active?.whiteTimeMillis ?: prefs.selectedTime.initialMillis,
+            blackTimeMillis = active?.blackTimeMillis ?: prefs.selectedTime.initialMillis,
+            playerRating = prefs.playerRating,
+            ratingDeviation = prefs.ratingDeviation,
+            recentGames = history,
+            ratingHistory = points,
+            soundEnabled = prefs.soundEnabled,
+            showCoordinates = prefs.showCoordinates,
+            showLegalHints = prefs.showLegalHints
+        )
+    }
+
+    fun selectTab(index: Int) {
+        uiState = uiState.copy(selectedTab = index)
+    }
+
+    fun setRated(rated: Boolean) {
+        uiState = uiState.copy(rated = rated)
+        persistPrefs()
     }
 
     fun setTargetElo(elo: Int) {
-        uiState = uiState.copy(targetElo = elo.coerceIn(600, 2600))
+        val clamped = elo.coerceIn(600, 2400)
+        uiState = uiState.copy(targetElo = clamped)
+        persistPrefs()
     }
 
-    fun setTimePreset(preset: TimePreset) {
-        uiState = uiState.copy(timePreset = preset)
+    fun setPreferredSide(side: PlayerSide) {
+        uiState = uiState.copy(preferredSide = side)
+        persistPrefs()
     }
 
-    fun setLadderEnabled(enabled: Boolean) {
-        uiState = uiState.copy(ladderEnabled = enabled)
+    fun selectTimePreset(preset: TimePreset) {
+        uiState = uiState.copy(
+            selectedTime = preset,
+            whiteTimeMillis = preset.initialMillis,
+            blackTimeMillis = preset.initialMillis
+        )
+        persistPrefs()
     }
 
     fun startNewGame() {
-        val playWhite = when (uiState.sideChoice) {
+        val side = when (uiState.preferredSide) {
             PlayerSide.White -> true
             PlayerSide.Black -> false
-            PlayerSide.Random -> Random.nextBoolean()
+            PlayerSide.Random -> listOf(true, false).random()
         }
-        val effectiveOpponentElo = if (uiState.ladderEnabled) {
-            uiState.playerRating.toInt().coerceIn(600, 2600)
-        } else {
-            uiState.targetElo
-        }
-        val initialBoard = BoardState.initial()
+        val fresh = BoardState.initial()
+        val preset = uiState.selectedTime
+        val startsWithMaia = !side
+
         uiState = uiState.copy(
-            targetElo = effectiveOpponentElo,
-            board = initialBoard,
+            board = fresh,
             viewedPly = 0,
             selectedSquare = null,
-            playerIsWhite = playWhite,
-            boardFlipped = !playWhite,
-            isMaiaThinking = false,
+            playerIsWhite = side,
+            gameActive = true,
             gameResult = null,
-            statusBanner = if (playWhite) "Your turn" else "Maia is thinking..."
+            isMaiaThinking = startsWithMaia,
+            statusBanner = if (startsWithMaia) "Maia is thinking..." else "Your turn",
+            whiteTimeMillis = preset.initialMillis,
+            blackTimeMillis = preset.initialMillis
         )
-        if (!playWhite) {
+        repository.saveActive(fresh, side, uiState.targetElo, preset.initialMillis, preset.initialMillis, null)
+
+        if (startsWithMaia) {
             triggerMaiaReply()
         }
     }
 
     fun onSquareTapped(square: Square) {
-        if (uiState.gameResult != null || uiState.isMaiaThinking) return
+        if (!uiState.gameActive || uiState.gameResult != null || uiState.isMaiaThinking) return
         if (uiState.viewedPly != uiState.board.ply) {
             uiState = uiState.copy(viewedPly = uiState.board.ply, selectedSquare = null)
             return
         }
-
-        val isPlayerTurn = uiState.board.whiteToMove == uiState.playerIsWhite
-        if (!isPlayerTurn) return
+        if (uiState.board.whiteToMove != uiState.playerIsWhite) return
 
         val selected = uiState.selectedSquare
-        val pieceAtTap = uiState.board.pieceAt(square)
+        val clickedPiece = uiState.board.pieceAt(square)
 
         if (selected == null) {
-            if (pieceAtTap != null && pieceAtTap.isWhite == uiState.playerIsWhite) {
+            if (clickedPiece != null && clickedPiece.isWhite == uiState.playerIsWhite) {
                 uiState = uiState.copy(selectedSquare = square)
             }
             return
@@ -117,31 +193,56 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        if (pieceAtTap != null && pieceAtTap.isWhite == uiState.playerIsWhite) {
+        if (clickedPiece != null && clickedPiece.isWhite == uiState.playerIsWhite) {
             uiState = uiState.copy(selectedSquare = square)
             return
         }
 
-        val nextBoard = uiState.board.tryApplyMove(selected, square)
-        if (nextBoard == null) {
+        val moved = uiState.board.tryApplyMove(selected, square, PieceRole.Queen)
+        if (moved == null) {
             uiState = uiState.copy(selectedSquare = null)
             return
         }
 
+        val afterHumanBoard = moved as BoardState
+        val withIncrement = applyClockIncrement(wasWhiteMove = uiState.playerIsWhite)
+
         uiState = uiState.copy(
-            board = nextBoard,
-            viewedPly = nextBoard.ply,
+            board = afterHumanBoard,
+            viewedPly = afterHumanBoard.ply,
             selectedSquare = null,
+            whiteTimeMillis = withIncrement.first,
+            blackTimeMillis = withIncrement.second,
             statusBanner = "Maia is thinking..."
         )
-        repository.saveActive(nextBoard, uiState.playerIsWhite, uiState.targetElo)
+        repository.saveActive(
+            afterHumanBoard,
+            uiState.playerIsWhite,
+            uiState.targetElo,
+            withIncrement.first,
+            withIncrement.second,
+            null
+        )
+
+        val status = ChessRules.evaluateStatus(afterHumanBoard)
+        if (status.isGameOver && status.resultString != null) {
+            val result = when (status.resultString) {
+                "1-0" -> GameResult.WhiteWins
+                "0-1" -> GameResult.BlackWins
+                else -> GameResult.Draw
+            }
+            concludeGame(result, status.outcome?.name ?: "Game over")
+            return
+        }
+
         triggerMaiaReply()
     }
 
     private fun triggerMaiaReply() {
         viewModelScope.launch {
-            uiState = uiState.copy(isMaiaThinking = true)
-            delay(350) // Human-like timing placeholder before ONNX wiring
+            uiState = uiState.copy(isMaiaThinking = true, statusBanner = "Maia is thinking...")
+            delay(250)
+
             val reply = maiaEngine.chooseMove(uiState.board, uiState.targetElo)
             if (reply == null) {
                 concludeGame(
@@ -150,14 +251,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 return@launch
             }
-            val updated = uiState.board.tryApplyMove(reply.first, reply.second) ?: uiState.board
+
+            val moved = uiState.board.tryApplyMove(reply.from, reply.to, reply.promotion) ?: uiState.board
+            val afterMaiaBoard = moved as BoardState
+            val maiaWasWhite = !uiState.playerIsWhite
+            val withIncrement = applyClockIncrement(wasWhiteMove = maiaWasWhite)
+
             uiState = uiState.copy(
-                board = updated,
-                viewedPly = updated.ply,
+                board = afterMaiaBoard,
+                viewedPly = afterMaiaBoard.ply,
+                selectedSquare = null,
                 isMaiaThinking = false,
+                whiteTimeMillis = withIncrement.first,
+                blackTimeMillis = withIncrement.second,
                 statusBanner = "Your turn"
             )
-            repository.saveActive(updated, uiState.playerIsWhite, uiState.targetElo)
+            repository.saveActive(
+                afterMaiaBoard,
+                uiState.playerIsWhite,
+                uiState.targetElo,
+                withIncrement.first,
+                withIncrement.second,
+                null
+            )
+
+            val status = ChessRules.evaluateStatus(afterMaiaBoard)
+            if (status.isGameOver && status.resultString != null) {
+                val result = when (status.resultString) {
+                    "1-0" -> GameResult.WhiteWins
+                    "0-1" -> GameResult.BlackWins
+                    else -> GameResult.Draw
+                }
+                concludeGame(result, status.outcome?.name ?: "Game over")
+            }
         }
     }
 
@@ -166,12 +292,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         uiState = uiState.copy(viewedPly = next, selectedSquare = null)
     }
 
-    fun flipBoard() {
-        uiState = uiState.copy(boardFlipped = !uiState.boardFlipped)
+    fun resignGame() {
+        if (!uiState.gameActive || uiState.gameResult != null) return
+        val result = if (uiState.playerIsWhite) GameResult.BlackWins else GameResult.WhiteWins
+        concludeGame(result, "Resigned")
     }
 
     fun offerDraw() {
-        if (uiState.gameResult != null) return
+        if (!uiState.gameActive || uiState.gameResult != null) return
         val accepted = ChessRules.shouldMaiaAcceptDraw(
             fen = uiState.board.toFen(),
             maiaIsWhite = !uiState.playerIsWhite,
@@ -184,50 +312,170 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun resignGame() {
-        if (uiState.gameResult != null) return
-        val result = if (uiState.playerIsWhite) GameResult.BlackWins else GameResult.WhiteWins
-        concludeGame(result, "You resigned")
-    }
-
     private fun concludeGame(result: GameResult, reason: String) {
-        val score = when (result) {
+        clockJob?.cancel()
+        val scoreForPlayer = when (result) {
             GameResult.WhiteWins -> if (uiState.playerIsWhite) 1.0 else 0.0
             GameResult.BlackWins -> if (!uiState.playerIsWhite) 1.0 else 0.0
             GameResult.Draw -> 0.5
         }
-        if (uiState.ladderEnabled) {
-            glicko.recordMatch(opponentRating = uiState.targetElo.toDouble(), score = score)
+
+        val nextRating = if (uiState.rated) {
+            computeUpdatedElo(
+                currentRating = uiState.playerRating,
+                opponentRating = uiState.targetElo.toFloat(),
+                score = scoreForPlayer
+            )
+        } else {
+            uiState.playerRating
         }
-        repository.archiveCompleted(uiState.board, uiState.playerIsWhite, uiState.targetElo, result)
+
+        val nextHistory = if (uiState.rated) {
+            uiState.ratingHistory + RatingPoint(uiState.ratingHistory.size, nextRating)
+        } else {
+            uiState.ratingHistory
+        }
+
+        val title = if (uiState.playerIsWhite) {
+            "You vs Maia (${uiState.targetElo})"
+        } else {
+            "Maia (${uiState.targetElo}) vs You"
+        }
+
+        val summary = CompletedGameSummary(
+            id = "game_${System.currentTimeMillis()}",
+            title = title,
+            resultLabel = result.pgnTag,
+            dateLabel = reason,
+            pgn = uiState.board.moveHistory.joinToString(" ")
+        )
+
+        val updatedRecent = listOf(summary) + uiState.recentGames
+
         uiState = uiState.copy(
-            isMaiaThinking = false,
+            gameActive = false,
             gameResult = result,
-            statusBanner = reason,
-            playerRating = glicko.currentRating,
-            ratingHistory = glicko.history,
-            recentGames = repository.listRecent()
+            isMaiaThinking = false,
+            statusBanner = "${result.pgnTag} • $reason",
+            playerRating = nextRating,
+            recentGames = updatedRecent,
+            ratingHistory = nextHistory
+        )
+
+        repository.clearActiveGame()
+        repository.saveHistory(updatedRecent)
+        repository.saveRatingHistory(nextHistory)
+        persistPrefs()
+    }
+
+    private fun computeUpdatedElo(currentRating: Float, opponentRating: Float, score: Double): Float {
+        val expected = 1.0 / (1.0 + Math.pow(10.0, ((opponentRating - currentRating) / 400.0)))
+        val kFactor = 24.0
+        val updated = currentRating + (kFactor * (score - expected)).toFloat()
+        return updated.coerceIn(600f, 3000f)
+    }
+
+    private fun applyClockIncrement(wasWhiteMove: Boolean): Pair<Long, Long> {
+        val inc = uiState.selectedTime.incrementMillis
+        if (uiState.selectedTime.initialMillis <= 0L || inc <= 0L) {
+            return uiState.whiteTimeMillis to uiState.blackTimeMillis
+        }
+        return if (wasWhiteMove) {
+            (uiState.whiteTimeMillis + inc) to uiState.blackTimeMillis
+        } else {
+            uiState.whiteTimeMillis to (uiState.blackTimeMillis + inc)
+        }
+    }
+
+    private fun startClockLoop() {
+        clockJob?.cancel()
+        clockJob = viewModelScope.launch {
+            while (true) {
+                delay(250L)
+                val s = uiState
+                if (!s.gameActive || s.gameResult != null || s.selectedTime.initialMillis <= 0L) continue
+
+                if (s.board.whiteToMove) {
+                    val nextW = (s.whiteTimeMillis - 250L).coerceAtLeast(0L)
+                    uiState = s.copy(whiteTimeMillis = nextW)
+                    if (nextW == 0L) {
+                        concludeGame(GameResult.BlackWins, "White flagged")
+                    }
+                } else {
+                    val nextB = (s.blackTimeMillis - 250L).coerceAtLeast(0L)
+                    uiState = s.copy(blackTimeMillis = nextB)
+                    if (nextB == 0L) {
+                        concludeGame(GameResult.WhiteWins, "Black flagged")
+                    }
+                }
+            }
+        }
+    }
+
+    fun deleteGame(id: String) {
+        val next = uiState.recentGames.filterNot { it.id == id }
+        uiState = uiState.copy(recentGames = next)
+        repository.saveHistory(next)
+    }
+
+    fun setSoundEnabled(enabled: Boolean) {
+        uiState = uiState.copy(soundEnabled = enabled)
+        persistPrefs()
+    }
+
+    fun setShowCoordinates(show: Boolean) {
+        uiState = uiState.copy(showCoordinates = show)
+        persistPrefs()
+    }
+
+    fun setShowLegalHints(show: Boolean) {
+        uiState = uiState.copy(showLegalHints = show)
+        persistPrefs()
+    }
+
+    fun resetProgress() {
+        val freshHistory = listOf(RatingPoint(0, 1500f))
+        uiState = uiState.copy(
+            playerRating = 1500f,
+            ratingDeviation = 180f,
+            recentGames = emptyList(),
+            ratingHistory = freshHistory
+        )
+        repository.clearAll()
+        persistPrefs()
+    }
+
+    private fun persistPrefs() {
+        repository.savePrefs(
+            rated = uiState.rated,
+            targetElo = uiState.targetElo,
+            preferredSide = uiState.preferredSide,
+            selectedTime = uiState.selectedTime,
+            playerRating = uiState.playerRating.roundToInt().toFloat(),
+            ratingDeviation = uiState.ratingDeviation,
+            soundEnabled = uiState.soundEnabled,
+            showCoordinates = uiState.showCoordinates,
+            showLegalHints = uiState.showLegalHints
         )
     }
 
-    fun saveAndLeaveToHome() {
-        if (uiState.gameResult == null && uiState.board.ply > 0) {
-            repository.archiveIncomplete(uiState.board, uiState.playerIsWhite, uiState.targetElo)
-        }
-        refreshRecentGames()
-    }
-
-    fun refreshRecentGames() {
-        uiState = uiState.copy(recentGames = repository.listRecent())
-    }
-
-    fun deleteRecentGame(id: String) {
-        repository.delete(id)
-        refreshRecentGames()
-    }
-
     override fun onCleared() {
-        maiaEngine.close()
         super.onCleared()
+        clockJob?.cancel()
+        maiaEngine.close()
+    }
+
+    companion object {
+        fun factory(context: Context): ViewModelProvider.Factory {
+            return object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    val appCtx = context.applicationContext
+                    val repo = SessionRepository(appCtx)
+                    val engine = MaiaEngine(appCtx)
+                    return AppViewModel(repo, engine) as T
+                }
+            }
+        }
     }
 }
