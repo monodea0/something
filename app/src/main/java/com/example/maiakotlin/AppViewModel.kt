@@ -15,35 +15,37 @@ import com.example.maiakotlin.chess.PlayerSide
 import com.example.maiakotlin.chess.Square
 import com.example.maiakotlin.chess.TimePreset
 import com.example.maiakotlin.engine.MaiaEngine
+import com.example.maiakotlin.rating.RatingPoint
 import com.example.maiakotlin.session.SessionRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.roundToInt
-
-data class RatingPoint(
-    val gameIndex: Int,
-    val rating: Float
-)
 
 data class CompletedGameSummary(
     val id: String,
     val title: String,
     val resultLabel: String,
     val dateLabel: String,
-    val pgn: String
+    val fen: String = BoardState.START_FEN,
+    val pgn: String = ""
 )
 
 data class AppUiState(
     val selectedTab: Int = 0,
     val rated: Boolean = false,
+    val ladderEnabled: Boolean = false,
     val targetElo: Int = 1500,
     val preferredSide: PlayerSide = PlayerSide.White,
+    val sideChoice: PlayerSide = PlayerSide.White,
     val selectedTime: TimePreset = TimePreset.Rapid10_0,
+    val timePreset: TimePreset = TimePreset.Rapid10_0,
     val board: BoardState = BoardState.initial(),
     val viewedPly: Int = 0,
     val selectedSquare: Square? = null,
     val playerIsWhite: Boolean = true,
+    val boardFlipped: Boolean = false,
     val gameActive: Boolean = false,
     val gameResult: GameResult? = null,
     val statusBanner: String = "Tap board to start",
@@ -74,41 +76,33 @@ class AppViewModel(
     }
 
     private fun loadInitialState(): AppUiState {
-        val prefs = repository.loadPrefs()
-        val active = repository.loadActiveGame()
-        val history = repository.loadHistory()
-        val points = repository.loadRatingHistory().ifEmpty {
-            listOf(RatingPoint(0, prefs.playerRating))
-        }
-
-        val restoredBoard = active?.board ?: BoardState.initial()
-        val restoredActive = active != null && active.gameResult == null
+        val defaultRating = 1500f
+        val defaultSide = PlayerSide.White
+        val defaultTime = TimePreset.Rapid10_0
+        val freshBoard = BoardState.initial()
 
         return AppUiState(
             selectedTab = 0,
-            rated = prefs.rated,
-            targetElo = prefs.targetElo,
-            preferredSide = prefs.preferredSide,
-            selectedTime = prefs.selectedTime,
-            board = restoredBoard,
-            viewedPly = restoredBoard.ply,
-            playerIsWhite = active?.playerIsWhite ?: (prefs.preferredSide != PlayerSide.Black),
-            gameActive = restoredActive,
-            gameResult = active?.gameResult,
-            statusBanner = if (restoredActive) {
-                if (restoredBoard.whiteToMove == (active?.playerIsWhite ?: true)) "Your turn" else "Maia is thinking..."
-            } else {
-                "Tap board to start"
-            },
-            whiteTimeMillis = active?.whiteTimeMillis ?: prefs.selectedTime.initialMillis,
-            blackTimeMillis = active?.blackTimeMillis ?: prefs.selectedTime.initialMillis,
-            playerRating = prefs.playerRating,
-            ratingDeviation = prefs.ratingDeviation,
-            recentGames = history,
-            ratingHistory = points,
-            soundEnabled = prefs.soundEnabled,
-            showCoordinates = prefs.showCoordinates,
-            showLegalHints = prefs.showLegalHints
+            rated = false,
+            ladderEnabled = false,
+            targetElo = 1500,
+            preferredSide = defaultSide,
+            sideChoice = defaultSide,
+            selectedTime = defaultTime,
+            timePreset = defaultTime,
+            board = freshBoard,
+            viewedPly = freshBoard.ply,
+            playerIsWhite = true,
+            boardFlipped = false,
+            gameActive = false,
+            gameResult = null,
+            statusBanner = "Tap board to start",
+            whiteTimeMillis = defaultTime.initialMillis,
+            blackTimeMillis = defaultTime.initialMillis,
+            playerRating = defaultRating,
+            ratingDeviation = 180f,
+            recentGames = emptyList(),
+            ratingHistory = listOf(RatingPoint(0, defaultRating))
         )
     }
 
@@ -117,38 +111,65 @@ class AppViewModel(
     }
 
     fun setRated(rated: Boolean) {
-        uiState = uiState.copy(rated = rated)
-        persistPrefs()
+        uiState = uiState.copy(rated = rated, ladderEnabled = rated)
+    }
+
+    fun setLadderEnabled(enabled: Boolean) {
+        uiState = uiState.copy(rated = enabled, ladderEnabled = enabled)
     }
 
     fun setTargetElo(elo: Int) {
         val clamped = elo.coerceIn(600, 2400)
         uiState = uiState.copy(targetElo = clamped)
-        persistPrefs()
     }
 
     fun setPreferredSide(side: PlayerSide) {
-        uiState = uiState.copy(preferredSide = side)
-        persistPrefs()
+        uiState = uiState.copy(preferredSide = side, sideChoice = side)
+    }
+
+    fun setSideChoice(side: PlayerSide) {
+        uiState = uiState.copy(preferredSide = side, sideChoice = side)
     }
 
     fun selectTimePreset(preset: TimePreset) {
         uiState = uiState.copy(
             selectedTime = preset,
+            timePreset = preset,
             whiteTimeMillis = preset.initialMillis,
             blackTimeMillis = preset.initialMillis
         )
-        persistPrefs()
+    }
+
+    fun setTimePreset(preset: TimePreset) {
+        selectTimePreset(preset)
+    }
+
+    fun flipBoard() {
+        uiState = uiState.copy(boardFlipped = !uiState.boardFlipped)
+    }
+
+    fun saveAndLeaveToHome() {
+        persistActiveGame()
+        uiState = uiState.copy(selectedTab = 0, selectedSquare = null)
+    }
+
+    fun refreshRecentGames() {
+        uiState = uiState.copy(recentGames = uiState.recentGames)
+    }
+
+    fun deleteRecentGame(id: String) {
+        deleteGame(id)
     }
 
     fun startNewGame() {
-        val side = when (uiState.preferredSide) {
+        val chosenSide = uiState.sideChoice
+        val side = when (chosenSide) {
             PlayerSide.White -> true
             PlayerSide.Black -> false
             PlayerSide.Random -> listOf(true, false).random()
         }
         val fresh = BoardState.initial()
-        val preset = uiState.selectedTime
+        val preset = uiState.timePreset
         val startsWithMaia = !side
 
         uiState = uiState.copy(
@@ -156,6 +177,7 @@ class AppViewModel(
             viewedPly = 0,
             selectedSquare = null,
             playerIsWhite = side,
+            boardFlipped = !side,
             gameActive = true,
             gameResult = null,
             isMaiaThinking = startsWithMaia,
@@ -163,7 +185,7 @@ class AppViewModel(
             whiteTimeMillis = preset.initialMillis,
             blackTimeMillis = preset.initialMillis
         )
-        repository.saveActive(fresh, side, uiState.targetElo, preset.initialMillis, preset.initialMillis, null)
+        persistActiveGame()
 
         if (startsWithMaia) {
             triggerMaiaReply()
@@ -204,27 +226,19 @@ class AppViewModel(
             return
         }
 
-        val afterHumanBoard = moved as BoardState
         val withIncrement = applyClockIncrement(wasWhiteMove = uiState.playerIsWhite)
 
         uiState = uiState.copy(
-            board = afterHumanBoard,
-            viewedPly = afterHumanBoard.ply,
+            board = moved,
+            viewedPly = moved.ply,
             selectedSquare = null,
             whiteTimeMillis = withIncrement.first,
             blackTimeMillis = withIncrement.second,
             statusBanner = "Maia is thinking..."
         )
-        repository.saveActive(
-            afterHumanBoard,
-            uiState.playerIsWhite,
-            uiState.targetElo,
-            withIncrement.first,
-            withIncrement.second,
-            null
-        )
+        persistActiveGame()
 
-        val status = ChessRules.evaluateStatus(afterHumanBoard)
+        val status = ChessRules.evaluateStatus(moved)
         if (status.isGameOver && status.resultString != null) {
             val result = when (status.resultString) {
                 "1-0" -> GameResult.WhiteWins
@@ -253,29 +267,21 @@ class AppViewModel(
             }
 
             val moved = uiState.board.tryApplyMove(reply.from, reply.to, reply.promotion) ?: uiState.board
-            val afterMaiaBoard = moved as BoardState
             val maiaWasWhite = !uiState.playerIsWhite
             val withIncrement = applyClockIncrement(wasWhiteMove = maiaWasWhite)
 
             uiState = uiState.copy(
-                board = afterMaiaBoard,
-                viewedPly = afterMaiaBoard.ply,
+                board = moved,
+                viewedPly = moved.ply,
                 selectedSquare = null,
                 isMaiaThinking = false,
                 whiteTimeMillis = withIncrement.first,
                 blackTimeMillis = withIncrement.second,
                 statusBanner = "Your turn"
             )
-            repository.saveActive(
-                afterMaiaBoard,
-                uiState.playerIsWhite,
-                uiState.targetElo,
-                withIncrement.first,
-                withIncrement.second,
-                null
-            )
+            persistActiveGame()
 
-            val status = ChessRules.evaluateStatus(afterMaiaBoard)
+            val status = ChessRules.evaluateStatus(moved)
             if (status.isGameOver && status.resultString != null) {
                 val result = when (status.resultString) {
                     "1-0" -> GameResult.WhiteWins
@@ -300,11 +306,7 @@ class AppViewModel(
 
     fun offerDraw() {
         if (!uiState.gameActive || uiState.gameResult != null) return
-        val accepted = ChessRules.shouldMaiaAcceptDraw(
-            fen = uiState.board.toFen(),
-            maiaIsWhite = !uiState.playerIsWhite,
-            whiteEvalCentipawns = 0
-        )
+        val accepted = maiaEngine.shouldMaiaAcceptDraw(uiState.board)
         if (accepted) {
             concludeGame(GameResult.Draw, "Draw agreed")
         } else {
@@ -320,7 +322,7 @@ class AppViewModel(
             GameResult.Draw -> 0.5
         }
 
-        val nextRating = if (uiState.rated) {
+        val nextRating = if (uiState.rated || uiState.ladderEnabled) {
             computeUpdatedElo(
                 currentRating = uiState.playerRating,
                 opponentRating = uiState.targetElo.toFloat(),
@@ -330,7 +332,7 @@ class AppViewModel(
             uiState.playerRating
         }
 
-        val nextHistory = if (uiState.rated) {
+        val nextHistory = if (uiState.rated || uiState.ladderEnabled) {
             uiState.ratingHistory + RatingPoint(uiState.ratingHistory.size, nextRating)
         } else {
             uiState.ratingHistory
@@ -347,6 +349,7 @@ class AppViewModel(
             title = title,
             resultLabel = result.pgnTag,
             dateLabel = reason,
+            fen = uiState.board.toFen(),
             pgn = uiState.board.moveHistory.joinToString(" ")
         )
 
@@ -361,11 +364,16 @@ class AppViewModel(
             recentGames = updatedRecent,
             ratingHistory = nextHistory
         )
+    }
 
-        repository.clearActiveGame()
-        repository.saveHistory(updatedRecent)
-        repository.saveRatingHistory(nextHistory)
-        persistPrefs()
+    private fun persistActiveGame() {
+        runCatching {
+            repository.saveActive(
+                board = uiState.board,
+                playerIsWhite = uiState.playerIsWhite,
+                elo = uiState.targetElo
+            )
+        }
     }
 
     private fun computeUpdatedElo(currentRating: Float, opponentRating: Float, score: Double): Float {
@@ -376,8 +384,8 @@ class AppViewModel(
     }
 
     private fun applyClockIncrement(wasWhiteMove: Boolean): Pair<Long, Long> {
-        val inc = uiState.selectedTime.incrementMillis
-        if (uiState.selectedTime.initialMillis <= 0L || inc <= 0L) {
+        val inc = uiState.timePreset.incrementMillis
+        if (uiState.timePreset.initialMillis <= 0L || inc <= 0L) {
             return uiState.whiteTimeMillis to uiState.blackTimeMillis
         }
         return if (wasWhiteMove) {
@@ -393,7 +401,7 @@ class AppViewModel(
             while (true) {
                 delay(250L)
                 val s = uiState
-                if (!s.gameActive || s.gameResult != null || s.selectedTime.initialMillis <= 0L) continue
+                if (!s.gameActive || s.gameResult != null || s.timePreset.initialMillis <= 0L) continue
 
                 if (s.board.whiteToMove) {
                     val nextW = (s.whiteTimeMillis - 250L).coerceAtLeast(0L)
@@ -415,22 +423,18 @@ class AppViewModel(
     fun deleteGame(id: String) {
         val next = uiState.recentGames.filterNot { it.id == id }
         uiState = uiState.copy(recentGames = next)
-        repository.saveHistory(next)
     }
 
     fun setSoundEnabled(enabled: Boolean) {
         uiState = uiState.copy(soundEnabled = enabled)
-        persistPrefs()
     }
 
     fun setShowCoordinates(show: Boolean) {
         uiState = uiState.copy(showCoordinates = show)
-        persistPrefs()
     }
 
     fun setShowLegalHints(show: Boolean) {
         uiState = uiState.copy(showLegalHints = show)
-        persistPrefs()
     }
 
     fun resetProgress() {
@@ -440,22 +444,6 @@ class AppViewModel(
             ratingDeviation = 180f,
             recentGames = emptyList(),
             ratingHistory = freshHistory
-        )
-        repository.clearAll()
-        persistPrefs()
-    }
-
-    private fun persistPrefs() {
-        repository.savePrefs(
-            rated = uiState.rated,
-            targetElo = uiState.targetElo,
-            preferredSide = uiState.preferredSide,
-            selectedTime = uiState.selectedTime,
-            playerRating = uiState.playerRating.roundToInt().toFloat(),
-            ratingDeviation = uiState.ratingDeviation,
-            soundEnabled = uiState.soundEnabled,
-            showCoordinates = uiState.showCoordinates,
-            showLegalHints = uiState.showLegalHints
         )
     }
 
@@ -471,7 +459,7 @@ class AppViewModel(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     val appCtx = context.applicationContext
-                    val repo = SessionRepository(appCtx)
+                    val repo = SessionRepository(File(appCtx.filesDir, "maia_session.json"))
                     val engine = MaiaEngine(appCtx)
                     return AppViewModel(repo, engine) as T
                 }
