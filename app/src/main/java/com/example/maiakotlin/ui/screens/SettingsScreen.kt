@@ -29,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
 import com.example.maiakotlin.ui.components.BoardCustomizerDialog
-import com.example.maiakotlin.ui.theme.BoardTheme
 import com.example.maiakotlin.ui.theme.BoardThemePrefs
 import java.io.File
 import java.io.FileOutputStream
@@ -55,12 +55,15 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var boardTheme by remember { mutableStateOf(BoardThemePrefs.load(context)) }
+    LaunchedEffect(Unit) {
+        BoardThemePrefs.init(context)
+    }
+    val boardTheme = BoardThemePrefs.currentTheme
     var showColorMixer by remember { mutableStateOf(false) }
-    var pieceStatusText by remember {
+    var pieceStatusText by remember(boardTheme.pieceSetName) {
         mutableStateOf(
             if (boardTheme.pieceSetName == "custom") {
-                "Custom Lichess piece set imported"
+                "Custom Lichess piece set active • Tap to replace"
             } else {
                 "Default set (${boardTheme.pieceSetName}) • Tap to import .zip"
             }
@@ -68,17 +71,15 @@ fun SettingsScreen(
     }
 
     val zipPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
             val importedCount = importPieceSetZip(context.applicationContext, uri)
             if (importedCount > 0) {
-                val updated = boardTheme.copy(pieceSetName = "custom")
-                boardTheme = updated
-                BoardThemePrefs.save(context, updated)
+                BoardThemePrefs.saveAndApply(context, boardTheme.copy(pieceSetName = "custom"))
                 pieceStatusText = "Imported $importedCount custom piece images"
             } else {
-                pieceStatusText = "No valid piece images found in archive"
+                pieceStatusText = "Could not read .zip images (check wp.png..bk.png inside zip)"
             }
         }
     }
@@ -87,8 +88,7 @@ fun SettingsScreen(
         BoardCustomizerDialog(
             currentTheme = boardTheme,
             onThemeChanged = { updated ->
-                boardTheme = updated
-                BoardThemePrefs.save(context, updated)
+                BoardThemePrefs.saveAndApply(context, updated)
             },
             onDismiss = { showColorMixer = false }
         )
@@ -184,7 +184,6 @@ fun SettingsScreen(
                 }
             }
 
-            // Mini swatch badge showing current light/dark tiles
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = Color.Transparent,
@@ -213,7 +212,16 @@ fun SettingsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { zipPickerLauncher.launch("application/zip") }
+                .clickable {
+                    zipPickerLauncher.launch(
+                        arrayOf(
+                            "application/zip",
+                            "application/x-zip-compressed",
+                            "application/octet-stream",
+                            "*/*"
+                        )
+                    )
+                }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -277,9 +285,10 @@ private fun importPieceSetZip(context: android.content.Context, zipUri: Uri): In
                 var entry = zip.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory) {
-                        val baseName = File(entry.name).name.lowercase()
-                        if (baseName.endsWith(".png") || baseName.endsWith(".webp") || baseName.endsWith(".jpg")) {
-                            val outFile = File(destDir, baseName)
+                        val rawName = File(entry.name).name
+                        val lower = rawName.lowercase()
+                        if (lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".jpg")) {
+                            val outFile = File(destDir, lower)
                             FileOutputStream(outFile).use { out ->
                                 zip.copyTo(out)
                             }
