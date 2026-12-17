@@ -4,21 +4,21 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.maiakotlin.ui.components.FloatingNavBar
+import com.example.maiakotlin.ui.components.NavTab
 import com.example.maiakotlin.ui.screens.GameScreen
 import com.example.maiakotlin.ui.screens.HomeScreen
-import com.example.maiakotlin.ui.screens.RecentGamesScreen
+import com.example.maiakotlin.ui.screens.ProfileScreen
+import com.example.maiakotlin.ui.screens.SettingsScreen
 import com.example.maiakotlin.ui.theme.MaiaKotlinTheme
-
-enum class ScreenRoute {
-    Home,
-    Game,
-    RecentGames
-}
+import com.example.maiakotlin.ui.theme.ObsidianBg
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,27 +27,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaiaKotlinTheme {
                 val vm: AppViewModel = viewModel()
-                var route by remember { mutableStateOf(ScreenRoute.Home) }
+                var currentTab by remember { mutableStateOf(NavTab.Play) }
+                var inGame by remember { mutableStateOf(false) }
 
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    when (route) {
-                        ScreenRoute.Home -> HomeScreen(
-                            state = vm.uiState,
-                            onSideChanged = vm::setSideChoice,
-                            onEloChanged = vm::setTargetElo,
-                            onTimePresetChanged = vm::setTimePreset,
-                            onLadderToggled = vm::setLadderEnabled,
-                            onStartGame = {
-                                vm.startNewGame()
-                                route = ScreenRoute.Game
-                            },
-                            onOpenRecentGames = {
-                                vm.refreshRecentGames()
-                                route = ScreenRoute.RecentGames
-                            }
-                        )
-
-                        ScreenRoute.Game -> GameScreen(
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = ObsidianBg
+                ) {
+                    if (inGame) {
+                        GameScreen(
                             state = vm.uiState,
                             onSquareTap = vm::onSquareTapped,
                             onStepPly = vm::stepViewedPly,
@@ -57,15 +45,44 @@ class MainActivity : ComponentActivity() {
                             onRematch = vm::startNewGame,
                             onNavigateHome = {
                                 vm.saveAndLeaveToHome()
-                                route = ScreenRoute.Home
+                                inGame = false
                             }
                         )
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            when (currentTab) {
+                                NavTab.Play -> HomeScreen(
+                                    state = vm.uiState,
+                                    onSideChanged = vm::setSideChoice,
+                                    onEloChanged = vm::setTargetElo,
+                                    onTimePresetChanged = vm::setTimePreset,
+                                    onLadderToggled = vm::setLadderEnabled,
+                                    onStartGame = {
+                                        vm.startNewGame()
+                                        inGame = true
+                                    }
+                                )
 
-                        ScreenRoute.RecentGames -> RecentGamesScreen(
-                            games = vm.uiState.recentGames,
-                            onBack = { route = ScreenRoute.Home },
-                            onDeleteGame = vm::deleteRecentGame
-                        )
+                                NavTab.Profile -> ProfileScreen(
+                                    state = vm.uiState,
+                                    onDeleteGame = vm::deleteRecentGame
+                                )
+
+                                NavTab.Settings -> SettingsScreen(
+                                    state = vm.uiState,
+                                    onLadderToggled = vm::setLadderEnabled
+                                )
+                            }
+
+                            FloatingNavBar(
+                                selectedTab = currentTab,
+                                onTabSelected = { tab ->
+                                    if (tab == NavTab.Profile) vm.refreshRecentGames()
+                                    currentTab = tab
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
+                        }
                     }
                 }
             }
