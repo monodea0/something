@@ -1,9 +1,11 @@
 package com.example.maiakotlin
 
+import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -21,7 +23,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
-import kotlin.math.roundToInt
 
 data class CompletedGameSummary(
     val id: String,
@@ -61,10 +62,12 @@ data class AppUiState(
     val showLegalHints: Boolean = true
 )
 
-class AppViewModel(
-    private val repository: SessionRepository,
-    private val maiaEngine: MaiaEngine = MaiaEngine()
-) : ViewModel() {
+class AppViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository: SessionRepository = SessionRepository(
+        File(application.filesDir, "maia_session.json")
+    )
+    private val maiaEngine: MaiaEngine = MaiaEngine(application.applicationContext)
 
     var uiState by mutableStateOf(loadInitialState())
         private set
@@ -333,7 +336,11 @@ class AppViewModel(
         }
 
         val nextHistory = if (uiState.rated || uiState.ladderEnabled) {
-            uiState.ratingHistory + RatingPoint(uiState.ratingHistory.size.toLong(), nextRating.toDouble(), uiState.ratingDeviation.toDouble())
+            uiState.ratingHistory + RatingPoint(
+                uiState.ratingHistory.size.toLong(),
+                nextRating.toDouble(),
+                uiState.ratingDeviation.toDouble()
+            )
         } else {
             uiState.ratingHistory
         }
@@ -455,13 +462,11 @@ class AppViewModel(
 
     companion object {
         fun factory(context: Context): ViewModelProvider.Factory {
+            val app = context.applicationContext as Application
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    val appCtx = context.applicationContext
-                    val repo = SessionRepository(File(appCtx.filesDir, "maia_session.json"))
-                    val engine = MaiaEngine(appCtx)
-                    return AppViewModel(repo, engine) as T
+                    return AppViewModel(app) as T
                 }
             }
         }
