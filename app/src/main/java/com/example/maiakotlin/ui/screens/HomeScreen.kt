@@ -14,7 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,7 +37,8 @@ fun HomeScreen(
     onEloChanged: (Int) -> Unit,
     onTimePresetChanged: (TimePreset) -> Unit,
     onLadderToggled: (Boolean) -> Unit,
-    onStartGame: () -> Unit
+    onStartGame: () -> Unit,
+    onOpenAnalysis: () -> Unit = {}
 ) {
     val quickPresets = listOf(
         TimePreset.Bullet1_0,
@@ -48,7 +49,6 @@ fun HomeScreen(
         TimePreset.Unlimited
     )
 
-    // Tracks which recent game is currently being previewed on the mini board
     var previewedGameId by remember { mutableStateOf<String?>(null) }
     val previewedGame = state.recentGames.find { it.id == previewedGameId }
     val miniBoardState = remember(previewedGame?.fen) {
@@ -217,13 +217,12 @@ fun HomeScreen(
             }
         }
 
-        // Split Row: Vertical Glassmorphic Time Controls + Interactive Mini Board
+        // Split Row: Vertical Glassmorphic Time Controls + Mini Board & Analysis Button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // Vertical glassmorphic time controls
             Column(
                 modifier = Modifier.width(104.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -275,10 +274,10 @@ fun HomeScreen(
                 }
             }
 
-            // Right side: Mini Board (Tap to Play / Shows History End Preview)
+            // Right side: Clean Mini Board (no play button overlay) + Analysis button below
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -312,31 +311,12 @@ fun HomeScreen(
                             color = if (previewedGame != null) ActiveAmber.copy(alpha = 0.7f) else PillBorder,
                             shape = RoundedCornerShape(16.dp)
                         )
-                        .clickable { onStartGame() },
-                    contentAlignment = Alignment.Center
+                        .clickable { onStartGame() }
                 ) {
                     MiniBoardPreview(
                         board = miniBoardState,
                         flipped = state.sideChoice == PlayerSide.Black
                     )
-
-                    if (previewedGame == null) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(ObsidianBg.copy(alpha = 0.72f))
-                                .border(1.dp, ActiveAmber, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Start Game",
-                                tint = ActiveAmber,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                    }
                 }
 
                 if (previewedGame != null) {
@@ -346,10 +326,40 @@ fun HomeScreen(
                         color = TextMuted
                     )
                 }
+
+                // Placeholder Analysis button filling the space under the mini board
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(glassBrush)
+                        .border(1.dp, glassBorderBrush, RoundedCornerShape(16.dp))
+                        .clickable { onOpenAnalysis() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Analytics,
+                            contentDescription = "Analysis",
+                            tint = ActiveAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Analysis",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
+                        )
+                    }
+                }
             }
         }
 
-        // Game History Section (tap any item to preview its final board state)
+        // Game History Section
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 text = "GAME HISTORY",
