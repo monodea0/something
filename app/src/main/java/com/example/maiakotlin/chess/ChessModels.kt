@@ -1,11 +1,10 @@
-
 package com.example.maiakotlin.chess
 
 enum class PlayerSide { White, Black, Random }
 
 enum class GameResult(val pgnTag: String) {
-    WhiteWin("1-0"),
-    BlackWin("0-1"),
+    WhiteWins("1-0"),
+    BlackWins("0-1"),
     Draw("1/2-1/2")
 }
 
