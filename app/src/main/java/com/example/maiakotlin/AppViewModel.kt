@@ -63,7 +63,7 @@ data class AppUiState(
     val playerRating: Float = 1500f,
     val ratingDeviation: Float = 180f,
     val recentGames: List<CompletedGameSummary> = emptyList(),
-    val ratingHistory: List<RatingPoint> = listOf(RatingPoint(0L, 1500.0, 180.0)),
+    val ratingHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 180.0, timestampMs = 0L)),
     val soundEnabled: Boolean = true,
     val showCoordinates: Boolean = true,
     val showLegalHints: Boolean = true,
@@ -192,7 +192,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             playerRating = defaultRating,
             ratingDeviation = 180f,
             recentGames = emptyList(),
-            ratingHistory = listOf(RatingPoint(0L, defaultRating.toDouble(), 180.0))
+            ratingHistory = listOf(RatingPoint(rating = defaultRating.toDouble(), rd = 180.0, timestampMs = 0L))
         )
     }
 
@@ -210,8 +210,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTargetElo(elo: Int) {
         val info = uiState.importedModel
-val clamped = info?.clampElo(elo) ?: elo.coerceIn(600, 2600)
-uiState = uiState.copy(targetElo = clamped)
+        val clamped = info?.clampElo(elo) ?: elo.coerceIn(600, 2600)
+        uiState = uiState.copy(targetElo = clamped)
     }
 
     fun setPreferredSide(side: PlayerSide) {
@@ -358,7 +358,7 @@ uiState = uiState.copy(targetElo = clamped)
                 return@launch
             }
 
-                        if (!maiaEngine.isLoaded) {
+            if (!maiaEngine.isLoaded) {
                 uiState = uiState.copy(
                     isMaiaThinking = false,
                     statusBanner = "Import a Maia .onnx model in Settings to play"
@@ -379,7 +379,7 @@ uiState = uiState.copy(targetElo = clamped)
                 blackToMove = !currentBoard.isWhiteTurn,
                 logits = result.moveLogits,
                 temperature = resolved.temperature.toDouble(),
-topP = resolved.topP.toDouble()
+                topP = resolved.topP.toDouble()
             )
             val chosenMove = uciMap[chosenUci] ?: run {
                 uiState = uiState.copy(
@@ -457,9 +457,10 @@ topP = resolved.topP.toDouble()
 
         val nextHistory = if (uiState.rated || uiState.ladderEnabled) {
             uiState.ratingHistory + RatingPoint(
-                uiState.ratingHistory.size.toLong(),
-                nextRating.toDouble(),
-                uiState.ratingDeviation.toDouble()
+                rating = nextRating.toDouble(),
+                rd = uiState.ratingDeviation.toDouble(),
+                gameIndex = uiState.ratingHistory.size,
+                timestampMs = System.currentTimeMillis()
             )
         } else {
             uiState.ratingHistory
@@ -565,7 +566,7 @@ topP = resolved.topP.toDouble()
     }
 
     fun resetProgress() {
-        val freshHistory = listOf(RatingPoint(0L, 1500.0, 180.0))
+        val freshHistory = listOf(RatingPoint(rating = 1500.0, rd = 180.0, timestampMs = 0L))
         uiState = uiState.copy(
             playerRating = 1500f,
             ratingDeviation = 180f,
