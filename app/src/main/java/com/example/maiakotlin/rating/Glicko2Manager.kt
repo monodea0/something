@@ -42,6 +42,14 @@ gameIndex = timestampMs.toInt(),
 label = "",
 timestampMs = timestampMs
 )
+​constructor(rating: Long, timestampMs: Long) : this(
+rating = rating.toDouble(),
+rd = 350.0,
+volatility = 0.06,
+gameIndex = timestampMs.toInt(),
+label = "",
+timestampMs = timestampMs
+)
 }
 ​object Glicko2 {
 private const val SCALE = 173.7178
