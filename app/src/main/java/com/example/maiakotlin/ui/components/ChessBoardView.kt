@@ -1,14 +1,19 @@
 package com.example.maiakotlin.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -16,6 +21,7 @@ import com.example.maiakotlin.chess.BoardState
 import com.example.maiakotlin.chess.ChessPiece
 import com.example.maiakotlin.chess.PieceRole
 import com.example.maiakotlin.chess.Square
+import com.example.maiakotlin.ui.theme.BoardThemePrefs
 
 @Composable
 fun ChessBoardView(
@@ -25,9 +31,36 @@ fun ChessBoardView(
     onSquareTap: (Square) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val lightSquare = Color(0xFFF0D9B5)
-    val darkSquare = Color(0xFFB58863)
+    val context = LocalContext.current
+
+    // Load saved theme from SharedPreferences on first render
+    LaunchedEffect(Unit) {
+        BoardThemePrefs.init(context)
+    }
+
+    // Reading currentTheme makes Compose recompose live whenever Settings updates it
+    val theme = BoardThemePrefs.currentTheme
+    val lightSquare = theme.lightTileColor
+    val darkSquare = theme.darkTileColor
     val highlight = Color(0xAA64B5F6)
+
+    // Preload custom piece bitmaps once per pieceSetName change (fast, no decode per frame)
+    val customBitmaps = remember(theme.pieceSetName) {
+        if (theme.pieceSetName != "custom") {
+            emptyMap()
+        } else {
+            val map = mutableMapOf<ChessPiece, androidx.compose.ui.graphics.ImageBitmap>()
+            for (isWhite in listOf(true, false)) {
+                for (role in PieceRole.entries) {
+                    val piece = ChessPiece(isWhite, role)
+                    BoardThemePrefs.customPieceBitmap(context, piece)?.let { bmp ->
+                        map[piece] = bmp
+                    }
+                }
+            }
+            map
+        }
+    }
 
     Column(
         modifier = modifier
@@ -48,17 +81,35 @@ fun ChessBoardView(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .background(if (isSelected) highlight else if (isLight) lightSquare else darkSquare)
+                            .background(
+                                when {
+                                    isSelected -> highlight
+                                    isLight -> lightSquare
+                                    else -> darkSquare
+                                }
+                            )
                             .clickable { onSquareTap(sq) },
                         contentAlignment = Alignment.Center
                     ) {
                         if (piece != null) {
-                            Text(
-                                text = pieceUnicode(piece),
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (piece.isWhite) Color.White else Color(0xFF1A1A1A)
-                            )
+                            val bmp = customBitmaps[piece]
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = "${if (piece.isWhite) "White" else "Black"} ${piece.role.name}",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(4.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = pieceUnicode(piece),
+                                    fontSize = 28.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (piece.isWhite) Color.White else Color(0xFF1A1A1A)
+                                )
+                            }
                         }
                     }
                 }
