@@ -77,9 +77,9 @@ fun SettingsScreen(
             val importedCount = importPieceSetZip(context.applicationContext, uri)
             if (importedCount > 0) {
                 BoardThemePrefs.saveAndApply(context, boardTheme.copy(pieceSetName = "custom"))
-                pieceStatusText = "Imported $importedCount custom piece images"
+                pieceStatusText = "Imported $importedCount custom piece files (SVG/PNG)"
             } else {
-                pieceStatusText = "No piece images found inside .zip (use wp.png..bk.png)"
+                pieceStatusText = "No piece files found inside .zip (expected wp.svg..bk.svg)"
             }
         }
     }
@@ -277,17 +277,22 @@ fun SettingsScreen(
 }
 
 private fun importPieceSetZip(context: android.content.Context, zipUri: Uri): Int {
-    val destDir = File(context.filesDir, "piece_sets/custom").apply { mkdirs() }
+    val destDir = File(context.filesDir, "piece_sets/custom").apply {
+        // Clean out old files so mixing sets (e.g. old PNG + new SVG) never happens
+        if (exists()) deleteRecursively()
+        mkdirs()
+    }
     var imported = 0
+    val supportedExtensions = listOf(".svg", ".png", ".webp", ".jpg")
+
     runCatching {
         context.contentResolver.openInputStream(zipUri)?.use { inputStream ->
             ZipInputStream(inputStream).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory) {
-                        val rawName = File(entry.name).name
-                        val lower = rawName.lowercase()
-                        if (lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".jpg")) {
+                        val lower = File(entry.name).name.lowercase()
+                        if (supportedExtensions.any { lower.endsWith(it) }) {
                             val outFile = File(destDir, lower)
                             FileOutputStream(outFile).use { out ->
                                 zip.copyTo(out)
