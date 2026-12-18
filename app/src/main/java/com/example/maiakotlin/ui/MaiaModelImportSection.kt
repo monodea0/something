@@ -27,10 +27,6 @@ import androidx.compose.ui.unit.dp
 import com.example.maiakotlin.engine.ImportedModelInfo
 import com.example.maiakotlin.engine.MaiaModelKind
 
-/**
- * Drop-in Settings card for importing an `.onnx` Maia model via Android's
- * Storage Access Framework (SAF) file picker and adapting the Elo slider range.
- */
 @Composable
 fun MaiaModelImportSection(
     activeModel: ImportedModelInfo?,
@@ -53,10 +49,10 @@ fun MaiaModelImportSection(
         onImportUri(uri, displayName, selectedOverrideKind)
     }
 
-    val activeKind = activeModel?.kind ?: selectedOverrideKind ?: MaiaModelKind.MAIA_3
-    val minElo = activeKind.minElo
-    val maxElo = activeKind.maxElo
-    val clampedElo = targetElo.coerceIn(minElo, maxElo)
+    val isLockedToInstalledElo = activeModel?.fixedElo != null
+    val minElo = activeModel?.minElo ?: (selectedOverrideKind?.defaultMinElo ?: 600)
+    val maxElo = activeModel?.maxElo ?: (selectedOverrideKind?.defaultMaxElo ?: 2600)
+    val displayElo = activeModel?.fixedElo ?: targetElo.coerceIn(minElo, maxElo)
 
     Card(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -70,8 +66,9 @@ fun MaiaModelImportSection(
 
             Text(
                 text = activeModel?.let {
-                    "Loaded: ${it.fileName} (${it.kind.displayName}, ${it.sizeBytes / (1024 * 1024)} MB)"
-                } ?: "No model imported yet (using legal-move fallback)",
+                    val eloLabel = it.fixedElo?.let { e -> "Elo $e" } ?: "${it.minElo}–${it.maxElo}"
+                    "Installed: ${it.fileName} ($eloLabel, ${it.sizeBytes / (1024 * 1024)} MB)"
+                } ?: "No Maia model installed — import a .onnx file to play",
                 style = MaterialTheme.typography.bodyMedium
             )
 
@@ -83,19 +80,19 @@ fun MaiaModelImportSection(
                 )
             }
 
-            // Optional profile selector so the user can force Gen 1 (1100-1900)
-            // if a file is named vaguely (e.g. "model.onnx").
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    null to "Auto",
-                    MaiaModelKind.MAIA_1 to "Gen 1 (1100–1900)",
-                    MaiaModelKind.MAIA_3 to "Maia-3 (600–2600)"
-                ).forEach { (kind, label) ->
-                    FilterChip(
-                        selected = selectedOverrideKind == kind,
-                        onClick = { selectedOverrideKind = kind },
-                        label = { Text(label) }
-                    )
+            if (activeModel == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        null to "Auto",
+                        MaiaModelKind.MAIA_1 to "Maia-1",
+                        MaiaModelKind.MAIA_3 to "Maia-3"
+                    ).forEach { (kind, label) ->
+                        FilterChip(
+                            selected = selectedOverrideKind == kind,
+                            onClick = { selectedOverrideKind = kind },
+                            label = { Text(label) }
+                        )
+                    }
                 }
             }
 
@@ -104,7 +101,13 @@ fun MaiaModelImportSection(
                     enabled = !isImporting,
                     onClick = { pickerLauncher.launch(arrayOf("*/*")) }
                 ) {
-                    Text(if (isImporting) "Importing..." else "Import .onnx")
+                    Text(
+                        when {
+                            isImporting -> "Importing..."
+                            activeModel != null -> "Replace .onnx"
+                            else -> "Import .onnx"
+                        }
+                    )
                 }
 
                 if (activeModel != null) {
@@ -117,16 +120,22 @@ fun MaiaModelImportSection(
                 }
             }
 
-            // Elo slider automatically adapts to the loaded model's range.
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Target Elo: $clampedElo ($minElo–$maxElo)",
+                    text = if (isLockedToInstalledElo) {
+                        "Model Elo: $displayElo (locked to installed checkpoint)"
+                    } else if (activeModel == null) {
+                        "Target Elo: install a Maia model first"
+                    } else {
+                        "Target Elo: $displayElo ($minElo–$maxElo)"
+                    },
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Slider(
-                    value = clampedElo.toFloat(),
+                    value = displayElo.toFloat(),
+                    enabled = activeModel != null && !isLockedToInstalledElo && maxElo > minElo,
                     onValueChange = { onEloChanged(it.toInt()) },
-                    valueRange = minElo.toFloat()..maxElo.toFloat()
+                    valueRange = minElo.toFloat()..maxElo.toFloat().coerceAtLeast(minElo + 1f)
                 )
             }
 
