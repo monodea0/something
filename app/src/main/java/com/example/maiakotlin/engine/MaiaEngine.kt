@@ -1,330 +1,218 @@
 package com.example.maiakotlin.engine
 
-import android.content.Context
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import com.example.maiakotlin.chess.BoardState
-import com.example.maiakotlin.chess.ChessRules
-import com.example.maiakotlin.chess.MoveSpec
-import com.example.maiakotlin.chess.PieceRole
-import com.example.maiakotlin.chess.Square
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.nio.FloatBuffer
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.random.Random
 
 /**
- * Clean, self-contained Maia ONNX + Elo-scaled heuristic engine.
+ * Swappable ONNX Runtime wrapper for Maia-3 models.
  *
- * - Looks for `.onnx` models in `assets/maia/` (e.g. `maia3.onnx`, `maia2.onnx`, `maia.onnx`)
- * - Safely supports both `MaiaOnnxEngine(context)` and `MaiaEngine(context)`
- * - Provides `chooseMove`, `shouldMaiaAcceptDraw`, `activeModelLabel`, `hasLoadedOnnxModel`, and `close`
+ * Key design choices:
+ * - Loads any `.onnx` file from disk (`File`), so you never have to bundle a
+ *   200MB+ model inside the APK.
+ * - Uses a [Mutex] so only one inference runs at a time (prevents race conditions).
+ * - Inspects the model's input tensor shape dynamically to decide whether to feed
+ *   `[1, 64, 12]` (single board) or `[1, 64, 97]` (8-ply history window).
  */
-class MaiaOnnxEngine(private val context: Context? = null) {
+class MaiaEngine {
+    private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
+    private val mutex = Mutex()
 
-    private var ortEnv: OrtEnvironment? = null
-    private var ortSession: OrtSession? = null
-    private var activeModelName: String? = null
-    private var initialized = false
+    private var session: OrtSession? = null
+    private var loadedModelPath: String? = null
+    private var inputNames: Set<String> = emptySet()
+    private var expectsHistoryTensor: Boolean = false
 
-    fun activeModelLabel(): String {
-        ensureInitialized()
-        return activeModelName ?: "Heuristic Policy (no .onnx in assets/maia/)"
-    }
+    val isLoaded: Boolean
+        get() = session != null
 
-    fun hasLoadedOnnxModel(): Boolean {
-        ensureInitialized()
-        return ortSession != null
-    }
-
-    fun shouldMaiaAcceptDraw(board: BoardState): Boolean {
-        if (board.halfMoveClock >= 50) return true
-        if (ChessRules.isInsufficientMaterial(board)) return true
-        return false
-    }
-
-    fun chooseMove(board: BoardState, targetElo: Int): MoveSpec? {
-        val legalMoves = ChessRules.generateLegalMoves(board)
-        if (legalMoves.isEmpty()) return null
-
-        ensureInitialized()
-        val env = ortEnv
-        val session = ortSession
-
-        if (env != null && session != null) {
-            val picked = runOnnxInference(env, session, board, legalMoves, targetElo)
-            if (picked != null) return picked
+    /**
+     * Opens (or hot-swaps to) an `.onnx` model file on device storage.
+     */
+    suspend fun loadModel(modelFile: File) = withContext(Dispatchers.IO) {
+        require(modelFile.exists() && modelFile.length() > 0L) {
+            "Model file not found or empty: ${modelFile.absolutePath}"
         }
+        mutex.withLock {
+            if (loadedModelPath == modelFile.absolutePath && session != null) {
+                return@withLock
+            }
+            session?.close()
+            session = null
 
-        return chooseHeuristicMove(board, legalMoves, targetElo)
-    }
-
-    private fun ensureInitialized() {
-        if (initialized) return
-        initialized = true
-
-        val ctx = context ?: return
-        val assetPath = findModelAsset(ctx) ?: return
-
-        runCatching {
-            val cachedFile = copyAssetToCache(ctx, assetPath)
-            val env = OrtEnvironment.getEnvironment()
             val options = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(2)
             }
-            val session = env.createSession(cachedFile.absolutePath, options)
-            ortEnv = env
-            ortSession = session
-            activeModelName = assetPath
+            val newSession = env.createSession(modelFile.absolutePath, options)
+            session = newSession
+            loadedModelPath = modelFile.absolutePath
+            inputNames = newSession.inputNames
+
+            // Check whether the model expects the 97-channel history tensor
+            // or the compact 12-channel single-board tensor.
+            val tokenInfo = newSession.inputInfo["tokens"]?.info as? ai.onnxruntime.TensorInfo
+            expectsHistoryTensor = tokenInfo?.shape?.lastOrNull() == 97L
         }
     }
 
-    private fun findModelAsset(ctx: Context): String? {
-        val preferredPaths = listOf(
-            "maia/maia3.onnx",
-            "maia/maia2.onnx",
-            "maia/maia_rapid.onnx",
-            "maia/maia.onnx"
-        )
-        for (path in preferredPaths) {
-            if (assetExists(ctx, path)) return path
+    /**
+     * Releases native ONNX memory when shutting down or switching models.
+     */
+    suspend fun close() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            session?.close()
+            session = null
+            loadedModelPath = null
+            inputNames = emptySet()
         }
-        val files = runCatching { ctx.assets.list("maia") }.getOrNull().orEmpty()
-        val firstOnnx = files.firstOrNull { it.lowercase(Locale.US).endsWith(".onnx") }
-        return firstOnnx?.let { "maia/$it" }
     }
 
-    private fun assetExists(ctx: Context, path: String): Boolean {
-        return runCatching {
-            ctx.assets.open(path).use { true }
-        }.getOrDefault(false)
-    }
+    /**
+     * Runs one forward pass and returns raw `4352` move logits + optional L/D/W value head.
+     */
+    suspend fun predict(
+        positions: List<String>,
+        selfElo: Int,
+        opponentElo: Int = selfElo,
+        useMoveHistory: Boolean = false
+    ): MaiaInferenceResult = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            val activeSession = session
+                ?: error("MaiaEngine: no model loaded. Call loadModel(file) first.")
 
-    private fun copyAssetToCache(ctx: Context, assetPath: String): File {
-        val fileName = assetPath.substringAfterLast('/')
-        val outFile = File(ctx.cacheDir, fileName)
-        if (outFile.exists() && outFile.length() > 0L) return outFile
+            val clampedSelf = MaiaConfig.normalizeRating(selfElo).toFloat()
+            val clampedOppo = MaiaConfig.normalizeRating(opponentElo).toFloat()
 
-        ctx.assets.open(assetPath).use { input ->
-            FileOutputStream(outFile).use { output ->
-                input.copyTo(output)
+            val tokensArray: FloatArray
+            val tokenShape: LongArray
+            if (expectsHistoryTensor) {
+                tokensArray = MaiaEncoding.historicalTokens(positions, useMoveHistory)
+                tokenShape = longArrayOf(1L, 64L, 97L)
+            } else {
+                tokensArray = MaiaEncoding.tokenizeFen(positions.last())
+                tokenShape = longArrayOf(1L, 64L, 12L)
             }
-        }
-        return outFile
-    }
-
-    private fun runOnnxInference(
-        env: OrtEnvironment,
-        session: OrtSession,
-        board: BoardState,
-        legalMoves: List<MoveSpec>,
-        targetElo: Int
-    ): MoveSpec? {
-        return runCatching {
-            val inputNames = session.inputNames.toList()
-            if (inputNames.isEmpty()) return@runCatching null
-
-            val planeData = buildBoardPlanes(board)
-            val boardTensor = OnnxTensor.createTensor(
-                env,
-                FloatBuffer.wrap(planeData),
-                longArrayOf(1, 18, 8, 8)
-            )
 
             val inputs = mutableMapOf<String, OnnxTensor>()
-            inputs[inputNames.first()] = boardTensor
-
-            var eloTensor: OnnxTensor? = null
-            val eloInputName = inputNames.drop(1).firstOrNull()
-            if (eloInputName != null) {
-                val normalizedElo = ((targetElo.coerceIn(600, 2600) - 600) / 100f).coerceIn(0f, 20f)
-                eloTensor = OnnxTensor.createTensor(
-                    env,
-                    FloatBuffer.wrap(floatArrayOf(normalizedElo)),
-                    longArrayOf(1)
-                )
-                inputs[eloInputName] = eloTensor
-            }
-
             try {
-                val outputs = session.run(inputs)
-                try {
-                    val rawPolicy = outputs.firstOrNull()?.value
-                    val logits = extractPolicyLogits(rawPolicy)
-                    if (logits != null && logits.isNotEmpty()) {
-                        return@runCatching sampleMoveFromLogits(logits, legalMoves, targetElo)
-                    }
-                } finally {
-                    outputs.close()
+                inputs["tokens"] = OnnxTensor.createTensor(
+                    env,
+                    FloatBuffer.wrap(tokensArray),
+                    tokenShape
+                )
+                if ("elo_self" in inputNames) {
+                    inputs["elo_self"] = OnnxTensor.createTensor(
+                        env,
+                        FloatBuffer.wrap(floatArrayOf(clampedSelf)),
+                        longArrayOf(1L)
+                    )
+                }
+                if ("elo_oppo" in inputNames) {
+                    inputs["elo_oppo"] = OnnxTensor.createTensor(
+                        env,
+                        FloatBuffer.wrap(floatArrayOf(clampedOppo)),
+                        longArrayOf(1L)
+                    )
+                }
+
+                activeSession.run(inputs).use { result ->
+                    val moveLogits = extractFirstFloatArray(result, "logits_move", 0)
+                    val outcome = runCatching {
+                        val valueLogits = extractOptionalFloatArray(result, "logits_value")
+                        if (valueLogits != null) MaiaOutcome.fromLogits(valueLogits) else null
+                    }.getOrNull()
+
+                    MaiaInferenceResult(
+                        moveLogits = moveLogits,
+                        outcome = outcome
+                    )
                 }
             } finally {
-                boardTensor.close()
-                eloTensor?.close()
+                inputs.values.forEach { it.close() }
             }
-
-            null
-        }.getOrNull()
-    }
-
-    private fun buildBoardPlanes(board: BoardState): FloatArray {
-        val planes = FloatArray(18 * 64)
-        val whiteToMove = board.isWhiteTurn
-
-        for (rank in 0..7) {
-            for (file in 0..7) {
-                val square = Square(file, rank)
-                val piece = board.pieceAt(square) ?: continue
-                val friendly = piece.isWhite == whiteToMove
-                val roleIndex = when (piece.role) {
-                    PieceRole.Pawn -> 0
-                    PieceRole.Knight -> 1
-                    PieceRole.Bishop -> 2
-                    PieceRole.Rook -> 3
-                    PieceRole.Queen -> 4
-                    PieceRole.King -> 5
-                }
-                val planeOffset = if (friendly) roleIndex else roleIndex + 6
-                val cellIndex = (7 - rank) * 8 + file
-                planes[planeOffset * 64 + cellIndex] = 1f
-            }
-        }
-
-        val turnFlag = if (whiteToMove) 1f else 0f
-        val ourK = if (whiteToMove) board.canWhiteCastleKingSide else board.canBlackCastleKingSide
-        val ourQ = if (whiteToMove) board.canWhiteCastleQueenSide else board.canBlackCastleQueenSide
-        val oppK = if (whiteToMove) board.canBlackCastleKingSide else board.canWhiteCastleKingSide
-        val oppQ = if (whiteToMove) board.canBlackCastleQueenSide else board.canWhiteCastleQueenSide
-        val fiftyMoveNorm = min(board.halfMoveClock / 100f, 1f)
-
-        for (cell in 0 until 64) {
-            planes[12 * 64 + cell] = turnFlag
-            planes[13 * 64 + cell] = if (ourK) 1f else 0f
-            planes[14 * 64 + cell] = if (ourQ) 1f else 0f
-            planes[15 * 64 + cell] = if (oppK) 1f else 0f
-            planes[16 * 64 + cell] = if (oppQ) 1f else 0f
-            planes[17 * 64 + cell] = fiftyMoveNorm
-        }
-
-        return planes
-    }
-
-    private fun extractPolicyLogits(rawValue: Any?): FloatArray? {
-        return when (rawValue) {
-            is FloatArray -> rawValue
-            is Array<*> -> rawValue.firstOrNull() as? FloatArray
-            else -> null
         }
     }
 
-    private fun sampleMoveFromLogits(
-        logits: FloatArray,
-        legalMoves: List<MoveSpec>,
-        targetElo: Int
-    ): MoveSpec {
-        val candidates = legalMoves.map { move ->
-            val idx = hashMoveToIndex(move.toUci(), logits.size)
-            val promoBoost = if (move.promotion == PieceRole.Queen) 1.5f else 0f
-            move to (logits[idx] + promoBoost)
+    /**
+     * Downloads an `.onnx` file to app storage (temp file -> atomic rename so a
+     * dropped connection never leaves a half-written corrupted model).
+     */
+    suspend fun downloadModel(
+        url: String,
+        destinationFile: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ) = withContext(Dispatchers.IO) {
+        destinationFile.parentFile?.mkdirs()
+        val tempFile = File(destinationFile.parentFile, "${destinationFile.name}.part")
+
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
         }
-
-        val temperature = when {
-            targetElo >= 2000 -> 0.25
-            targetElo >= 1500 -> 0.55
-            targetElo >= 1000 -> 0.90
-            else -> 1.35
-        }
-
-        val topScore = candidates.maxOf { it.second }
-        val weights = candidates.map { (_, score) ->
-            exp(((score - topScore) / temperature).coerceIn(-20.0, 5.0))
-        }
-        val weightSum = weights.sum()
-        if (weightSum <= 0.0 || !weightSum.isFinite()) {
-            return candidates.maxByOrNull { it.second }!!.first
-        }
-
-        var roll = Random.nextDouble() * weightSum
-        for (i in candidates.indices) {
-            roll -= weights[i]
-            if (roll <= 0.0) return candidates[i].first
-        }
-        return candidates.last().first
-    }
-
-    private fun hashMoveToIndex(uci: String, size: Int): Int {
-        var hash = 2166136261u
-        for (ch in uci) {
-            hash = (hash xor ch.code.toUInt()) * 16777619u
-        }
-        return (hash.toInt() and 0x7fffffff) % max(size, 1)
-    }
-
-    private fun chooseHeuristicMove(
-        board: BoardState,
-        legalMoves: List<MoveSpec>,
-        targetElo: Int
-    ): MoveSpec {
-        val opponentIsWhite = !board.isWhiteTurn
-
-        val ranked = legalMoves.map { move ->
-            val nextBoard = ChessRules.applyMoveUnchecked(board, move)
-            var score = 0.0
-
-            val captured = board.pieceAt(move.to)
-            if (captured != null) {
-                score += roleValue(captured.role) * 10.0
+        try {
+            connection.connect()
+            check(connection.responseCode in 200..299) {
+                "Download failed with HTTP ${connection.responseCode}"
             }
+            val totalBytes = connection.contentLengthLong
+            var downloaded = 0L
 
-            if (move.promotion != null) {
-                score += roleValue(move.promotion) * 9.0
-            }
-
-            val centerDist = abs(move.to.file - 3.5) + abs(move.to.rank - 3.5)
-            score += (7.0 - centerDist) * 1.4
-
-            if (ChessRules.isInCheck(nextBoard, opponentIsWhite)) {
-                val hasReplies = ChessRules.generateLegalMoves(nextBoard).isNotEmpty()
-                score += if (!hasReplies) 1000.0 else 3.5
-            }
-
-            if (ChessRules.isSquareAttacked(nextBoard, move.to, byWhite = opponentIsWhite)) {
-                val movedPiece = board.pieceAt(move.from)
-                if (movedPiece != null && movedPiece.role != PieceRole.Pawn) {
-                    score -= roleValue(movedPiece.role) * 3.5
+            connection.inputStream.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        onProgress(downloaded, totalBytes)
+                    }
                 }
             }
-
-            val clampedElo = targetElo.coerceIn(600, 2400)
-            val jitter = ((2400 - clampedElo) / 1800.0) * 12.0 + 1.5
-            score += Random.nextDouble(-jitter, jitter)
-
-            move to score
+            if (destinationFile.exists()) destinationFile.delete()
+            check(tempFile.renameTo(destinationFile)) {
+                "Failed to move downloaded model into ${destinationFile.absolutePath}"
+            }
+        } finally {
+            connection.disconnect()
+            if (tempFile.exists()) tempFile.delete()
         }
-
-        return ranked.maxByOrNull { it.second }!!.first
     }
 
-    private fun roleValue(role: PieceRole): Double = when (role) {
-        PieceRole.Pawn -> 1.0
-        PieceRole.Knight -> 3.0
-        PieceRole.Bishop -> 3.2
-        PieceRole.Rook -> 5.0
-        PieceRole.Queen -> 9.0
-        PieceRole.King -> 0.0
+    private fun extractFirstFloatArray(
+        result: OrtSession.Result,
+        preferredName: String,
+        fallbackIndex: Int
+    ): FloatArray {
+        val value = result.get(preferredName).orElse(null)?.value
+            ?: result[fallbackIndex].value
+        return flattenToFloatArray(value)
     }
 
-    fun close() {
-        runCatching { ortSession?.close() }
-        runCatching { ortEnv?.close() }
-        ortSession = null
-        ortEnv = null
+    private fun extractOptionalFloatArray(
+        result: OrtSession.Result,
+        name: String
+    ): FloatArray? {
+        val raw = result.get(name).orElse(null)?.value ?: return null
+        return flattenToFloatArray(raw)
+    }
+
+    private fun flattenToFloatArray(value: Any?): FloatArray = when (value) {
+        is FloatArray -> value
+        is Array<*> -> {
+            val first = value.firstOrNull()
+            if (first is FloatArray) first else FloatArray(0)
+        }
+        else -> error("Unexpected ONNX output tensor type: ${value?.javaClass}")
     }
 }
-
-typealias MaiaEngine = MaiaOnnxEngine
