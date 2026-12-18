@@ -1,10 +1,13 @@
 // Path: app/src/main/java/com/example/maiakotlin/Glicko2.kt
 package com.example.maiakotlin
 
+import android.content.Context
+import android.content.SharedPreferences
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 data class Glicko2Rating(
@@ -16,12 +19,25 @@ data class Glicko2Rating(
 data class Glicko2Match(
     val opponentRating: Double,
     val opponentRd: Double,
-    val score: Double
+    val score: Double // 1.0 = win, 0.5 = draw, 0.0 = loss
+)
+
+data class RatingPoint(
+    val rating: Double,
+    val rd: Double = 350.0,
+    val volatility: Double = 0.06,
+    val gameIndex: Int = 0,
+    val label: String = ""
 )
 
 object Glicko2 {
     private const val SCALE = 173.7178
     private const val EPSILON = 1e-6
+    private const val PREFS_NAME = "maia_glicko2_ladder"
+    private const val KEY_RATING = "rating"
+    private const val KEY_RD = "rd"
+    private const val KEY_VOLATILITY = "volatility"
+    private const val KEY_HISTORY = "history"
 
     private fun g(phi: Double): Double =
         1.0 / sqrt(1.0 + (3.0 * phi * phi) / (PI * PI))
@@ -102,9 +118,122 @@ object Glicko2 {
         val muPrime = mu + phiPrime * phiPrime * sumGScoreDiff
 
         return Glicko2Rating(
-            rating = 1500.0 + SCALE * muPrime,
+            rating = (1500.0 + SCALE * muPrime).coerceIn(100.0, 3500.0),
             rd = (SCALE * phiPrime).coerceIn(30.0, 350.0),
             volatility = sigmaPrime
         )
     }
+
+    fun recordGame(
+        context: Context,
+        opponentRating: Double,
+        score: Double,
+        opponentRd: Double = 60.0,
+        tau: Double = 0.5
+    ): Pair<Glicko2Rating, List<RatingPoint>> {
+        val prefs = prefs(context)
+        val current = loadRating(context)
+        val history = loadHistory(context).toMutableList()
+
+        val updated = update(
+            player = current,
+            matches = listOf(
+                Glicko2Match(
+                    opponentRating = opponentRating,
+                    opponentRd = opponentRd,
+                    score = score.coerceIn(0.0, 1.0)
+                )
+            ),
+            tau = tau
+        )
+
+        val nextIndex = (history.maxOfOrNull { it.gameIndex } ?: 0) + 1
+        val deltaInt = (updated.rating - current.rating).roundToInt()
+        val deltaLabel = if (deltaInt >= 0) "+$deltaInt" else "$deltaInt"
+        history.add(
+            RatingPoint(
+                rating = updated.rating,
+                rd = updated.rd,
+                volatility = updated.volatility,
+                gameIndex = nextIndex,
+                label = "vs ${opponentRating.roundToInt()} ($deltaLabel)"
+            )
+        )
+
+        saveRating(prefs, updated)
+        saveHistory(prefs, history)
+        return updated to history
+    }
+
+    fun loadRating(context: Context): Glicko2Rating {
+        val prefs = prefs(context)
+        val rating = prefs.getFloat(KEY_RATING, 1500f).toDouble()
+        val rd = prefs.getFloat(KEY_RD, 350f).toDouble()
+        val volatility = prefs.getFloat(KEY_VOLATILITY, 0.06f).toDouble()
+        return Glicko2Rating(rating = rating, rd = rd, volatility = volatility)
+    }
+
+    fun loadHistory(context: Context): List<RatingPoint> {
+        val prefs = prefs(context)
+        val raw = prefs.getString(KEY_HISTORY, null).orEmpty()
+        if (raw.isBlank()) {
+            return listOf(RatingPoint(rating = 1500.0, rd = 350.0, volatility = 0.06, gameIndex = 0, label = "Start"))
+        }
+        return raw.split(";").mapIndexedNotNull { fallbackIdx, entry ->
+            val parts = entry.split("|")
+            if (parts.size < 4) return@mapIndexedNotNull null
+            val rating = parts[0].toDoubleOrNull() ?: return@mapIndexedNotNull null
+            val rd = parts[1].toDoubleOrNull() ?: 350.0
+            val vol = parts[2].toDoubleOrNull() ?: 0.06
+            val idx = parts[3].toIntOrNull() ?: fallbackIdx
+            val label = parts.getOrElse(4) { "" }
+            RatingPoint(rating = rating, rd = rd, volatility = vol, gameIndex = idx, label = label)
+        }.ifEmpty {
+            listOf(RatingPoint(rating = 1500.0, rd = 350.0, volatility = 0.06, gameIndex = 0, label = "Start"))
+        }
+    }
+
+    fun reset(context: Context): Pair<Glicko2Rating, List<RatingPoint>> {
+        val prefs = prefs(context)
+        val initial = Glicko2Rating()
+        val history = listOf(RatingPoint(rating = initial.rating, rd = initial.rd, volatility = initial.volatility, gameIndex = 0, label = "Start"))
+        saveRating(prefs, initial)
+        saveHistory(prefs, history)
+        return initial to history
+    }
+
+    fun rating(context: Context): Double = loadRating(context).rating
+
+    fun ratingPoints(context: Context): List<RatingPoint> = loadHistory(context)
+
+    fun expectedScore(playerRating: Double, opponentRating: Double): Double =
+        1.0 / (1.0 + exp((opponentRating - playerRating) / 400.0))
+
+    fun formatRating(rating: Double): String = rating.roundToInt().toString()
+
+    private fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun saveRating(prefs: SharedPreferences, rating: Glicko2Rating) {
+        prefs.edit()
+            .putFloat(KEY_RATING, rating.rating.toFloat())
+            .putFloat(KEY_RD, rating.rd.toFloat())
+            .putFloat(KEY_VOLATILITY, rating.volatility.toFloat())
+            .apply()
+    }
+
+    private fun saveHistory(prefs: SharedPreferences, history: List<RatingPoint>) {
+        val trimmed = history.takeLast(200)
+        val serialized = trimmed.joinToString(";") { point ->
+            val cleanLabel = point.label.replace(";", ",").replace("|", "/")
+            "${point.rating}|${point.rd}|${point.volatility}|${point.gameIndex}|$cleanLabel"
+        }
+        prefs.edit().putString(KEY_HISTORY, serialized).apply()
+    }
 }
+
+val Glicko2Rating.ratingInt: Int
+    get() = rating.roundToInt()
+
+fun List<RatingPoint>.peakRating(): Double =
+    maxOfOrNull { it.rating } ?: 1500.0
