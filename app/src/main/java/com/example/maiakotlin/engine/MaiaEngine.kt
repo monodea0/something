@@ -25,6 +25,7 @@ class MaiaEngine {
     private var boardInputName: String = "tokens"
     private var boardInputShape: LongArray = longArrayOf(1L, 64L, 12L)
     private var expectsHistoryTensor: Boolean = false
+    private var moveLogitsSize: Int = 4352
 
     var activeModelInfo: ImportedModelInfo? = null
         private set
@@ -95,15 +96,31 @@ class MaiaEngine {
             boardInputShape = normalizeShape(rawShape)
             expectsHistoryTensor = (rawShape?.lastOrNull() == 97L) || ("/input/planes" in inputNames)
 
+            val detectedOutputSize = detectOutputLogitsSize(newSession)
+            moveLogitsSize = detectedOutputSize
+
             val detectedKind = preferredKind
-                ?: MaiaModelKind.detectFrom(displayName, inputNames, expectsHistoryTensor)
+                ?: MaiaModelKind.detectFrom(
+                    fileName = displayName,
+                    inputNames = inputNames,
+                    hasHistory97 = expectsHistoryTensor,
+                    outputMoveLogitsSize = detectedOutputSize
+                )
+
+            val assignedElo = MaiaModelKind.extractAssignedElo(displayName)
+            val (minElo, maxElo) = when {
+                assignedElo != null && detectedKind == MaiaModelKind.MAIA_1 -> assignedElo to assignedElo
+                detectedKind == MaiaModelKind.MAIA_1 -> 1100 to 1900
+                else -> detectedKind.defaultMinElo to detectedKind.defaultMaxElo
+            }
 
             val warning = buildValidationWarning(
                 displayName = displayName,
                 kind = detectedKind,
-                inputs = inputNames,
                 resolvedBoardInput = resolvedBoardInput,
-                shape = boardInputShape
+                shape = boardInputShape,
+                logitsSize = detectedOutputSize,
+                fixedElo = assignedElo
             )
 
             val info = ImportedModelInfo(
@@ -113,11 +130,34 @@ class MaiaEngine {
                 kind = detectedKind,
                 inputNames = inputNames.sorted(),
                 expectsHistory97 = expectsHistoryTensor,
+                moveLogitsSize = detectedOutputSize,
+                fixedElo = if (detectedKind == MaiaModelKind.MAIA_1) assignedElo else null,
+                minElo = minElo,
+                maxElo = maxElo,
                 warning = warning
             )
             activeModelInfo = info
             info
         }
+    }
+
+    private fun detectOutputLogitsSize(ortSession: OrtSession): Int {
+        val outputInfo = ortSession.outputInfo
+        for (name in listOf("logits_move", "/output/policy")) {
+            val info = outputInfo[name]?.info as? TensorInfo
+            val shape = info?.shape
+            if (shape != null && shape.isNotEmpty()) {
+                val product = shape.fold(1L) { acc, d -> acc * (if (d > 0L) d else 1L) }.toInt()
+                if (product > 0) return product
+            }
+        }
+        val firstInfo = outputInfo.values.firstOrNull()?.info as? TensorInfo
+        val firstShape = firstInfo?.shape
+        if (firstShape != null && firstShape.isNotEmpty()) {
+            val product = firstShape.fold(1L) { acc, d -> acc * (if (d > 0L) d else 1L) }.toInt()
+            if (product > 0) return product
+        }
+        return 4352
     }
 
     private fun resolveBoardInputName(names: Set<String>): String = when {
@@ -134,22 +174,21 @@ class MaiaEngine {
     private fun buildValidationWarning(
         displayName: String,
         kind: MaiaModelKind,
-        inputs: Set<String>,
         resolvedBoardInput: String,
-        shape: LongArray
-    ): String? {
-        val issues = mutableListOf<String>()
-        if (!displayName.lowercase().endsWith(".onnx")) {
-            issues += "File doesn't end with .onnx"
-        }
-        issues += "Input '$resolvedBoardInput' shape ${shape.joinToString("x")}"
-        if ("elo_self" !in inputs && kind == MaiaModelKind.MAIA_3) {
-            issues += "No elo_self input (single-Elo checkpoint)"
-        }
+        shape: LongArray,
+        logitsSize: Int,
+        fixedElo: Int?
+    ): String {
+        val parts = mutableListOf<String>()
+        parts += "${kind.displayName} • $logitsSize logits"
+        parts += "Input '$resolvedBoardInput' [${shape.joinToString("x")}]"
         if (kind == MaiaModelKind.MAIA_1) {
-            issues += "Maia-1 range is 1100–1900; Elo slider clamped automatically"
+            parts += if (fixedElo != null) "Locked to Elo $fixedElo" else "Range 1100–1900"
         }
-        return issues.joinToString(" • ")
+        if (!displayName.lowercase().endsWith(".onnx")) {
+            parts += "File doesn't end with .onnx"
+        }
+        return parts.joinToString(" • ")
     }
 
     suspend fun close() = withContext(Dispatchers.IO) {
@@ -158,6 +197,7 @@ class MaiaEngine {
             session = null
             loadedModelPath = null
             inputNames = emptySet()
+            moveLogitsSize = 4352
             activeModelInfo = null
         }
     }
@@ -172,9 +212,9 @@ class MaiaEngine {
             val activeSession = session
                 ?: error("MaiaEngine: no model loaded. Call loadModel(file) first.")
 
-            val kind = activeModelInfo?.kind ?: MaiaModelKind.CUSTOM
-            val clampedSelf = kind.clampElo(selfElo).toFloat()
-            val clampedOppo = kind.clampElo(opponentElo).toFloat()
+            val info = activeModelInfo
+            val clampedSelf = (info?.clampElo(selfElo) ?: selfElo.coerceIn(600, 2600)).toFloat()
+            val clampedOppo = (info?.clampElo(opponentElo) ?: opponentElo.coerceIn(600, 2600)).toFloat()
 
             val baseTokens = if (boardInputShape.lastOrNull() == 97L) {
                 MaiaEncoding.historicalTokens(positions, useMoveHistory)
