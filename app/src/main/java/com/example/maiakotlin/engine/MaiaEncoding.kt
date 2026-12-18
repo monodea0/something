@@ -1,4 +1,4 @@
-package com.example.maiakotlin
+package com.example.maiakotlin.engine
 
 import kotlin.math.exp
 import kotlin.random.Random
