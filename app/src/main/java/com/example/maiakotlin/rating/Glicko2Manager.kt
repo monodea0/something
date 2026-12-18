@@ -1,4 +1,3 @@
-// Path: app/src/main/java/com/example/maiakotlin/rating/Glicko2Manager.kt
 package com.example.maiakotlin.rating
 ​import android.content.Context
 import android.content.SharedPreferences
@@ -16,7 +15,7 @@ val volatility: Double = 0.06
 ​data class Glicko2Match(
 val opponentRating: Double,
 val opponentRd: Double,
-val score: Double // 1.0 = win, 0.5 = draw, 0.0 = loss
+val score: Double
 )
 ​data class RatingPoint(
 val rating: Double,
@@ -26,23 +25,7 @@ val gameIndex: Int = 0,
 val label: String = "",
 val timestampMs: Long = 0L
 ) {
-constructor(timestampMs: Long, rating: Double) : this(
-rating = rating,
-rd = 350.0,
-volatility = 0.06,
-gameIndex = timestampMs.toInt(),
-label = "",
-timestampMs = timestampMs
-)
-​constructor(timestampMs: Long, rating: Long) : this(
-rating = rating.toDouble(),
-rd = 350.0,
-volatility = 0.06,
-gameIndex = timestampMs.toInt(),
-label = "",
-timestampMs = timestampMs
-)
-​constructor(rating: Long, timestampMs: Long) : this(
+constructor(timestampMs: Long, rating: Number) : this(
 rating = rating.toDouble(),
 rd = 350.0,
 volatility = 0.06,
