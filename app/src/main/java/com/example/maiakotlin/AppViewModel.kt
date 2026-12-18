@@ -101,7 +101,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { info ->
                 uiState = uiState.copy(
                     importedModel = info,
-                    targetElo = info.kind.clampElo(uiState.targetElo),
+                    targetElo = info.clampElo(uiState.targetElo),
                     modelStatusMessage = "Loaded saved model (${info.kind.displayName})"
                 )
             }.onFailure { err ->
@@ -139,7 +139,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 uiState = uiState.copy(
                     importedModel = info,
                     isImportingModel = false,
-                    targetElo = info.kind.clampElo(uiState.targetElo),
+                    targetElo = info.clampElo(uiState.targetElo),
                     modelStatusMessage = "Imported ${info.fileName} (${info.kind.displayName})"
                 )
             }.onFailure { err ->
@@ -209,9 +209,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTargetElo(elo: Int) {
-        val kind = uiState.importedModel?.kind
-        val clamped = kind?.clampElo(elo) ?: elo.coerceIn(600, 2600)
-        uiState = uiState.copy(targetElo = clamped)
+        val info = uiState.importedModel
+val clamped = info?.clampElo(elo) ?: elo.coerceIn(600, 2600)
+uiState = uiState.copy(targetElo = clamped)
     }
 
     fun setPreferredSide(side: PlayerSide) {
