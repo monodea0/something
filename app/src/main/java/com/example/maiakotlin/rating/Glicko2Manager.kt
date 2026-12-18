@@ -1,5 +1,5 @@
-// Path: app/src/main/java/com/example/maiakotlin/Glicko2.kt
-package com.example.maiakotlin
+// Path: app/src/main/java/com/example/maiakotlin/rating/Glicko2Manager.kt
+package com.example.maiakotlin.rating
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -27,8 +27,18 @@ data class RatingPoint(
     val rd: Double = 350.0,
     val volatility: Double = 0.06,
     val gameIndex: Int = 0,
-    val label: String = ""
-)
+    val label: String = "",
+    val timestampMs: Long = 0L
+) {
+    constructor(timestampMs: Long, rating: Double) : this(
+        rating = rating,
+        rd = 350.0,
+        volatility = 0.06,
+        gameIndex = timestampMs.toInt(),
+        label = "",
+        timestampMs = timestampMs
+    )
+}
 
 object Glicko2 {
     private const val SCALE = 173.7178
@@ -119,7 +129,7 @@ object Glicko2 {
 
         return Glicko2Rating(
             rating = (1500.0 + SCALE * muPrime).coerceIn(100.0, 3500.0),
-            rd = (SCALE * phiPrime).coerceIn(30.0, 350.0),
+            rd = (SCALE * phiPrime).coerceIn(30.0, 3500.0),
             volatility = sigmaPrime
         )
     }
@@ -156,7 +166,8 @@ object Glicko2 {
                 rd = updated.rd,
                 volatility = updated.volatility,
                 gameIndex = nextIndex,
-                label = "vs ${opponentRating.roundToInt()} ($deltaLabel)"
+                label = "vs ${opponentRating.roundToInt()} ($deltaLabel)",
+                timestampMs = System.currentTimeMillis()
             )
         )
 
@@ -187,7 +198,8 @@ object Glicko2 {
             val vol = parts[2].toDoubleOrNull() ?: 0.06
             val idx = parts[3].toIntOrNull() ?: fallbackIdx
             val label = parts.getOrElse(4) { "" }
-            RatingPoint(rating = rating, rd = rd, volatility = vol, gameIndex = idx, label = label)
+            val ts = parts.getOrElse(5) { "0" }.toLongOrNull() ?: 0L
+            RatingPoint(rating = rating, rd = rd, volatility = vol, gameIndex = idx, label = label, timestampMs = ts)
         }.ifEmpty {
             listOf(RatingPoint(rating = 1500.0, rd = 350.0, volatility = 0.06, gameIndex = 0, label = "Start"))
         }
@@ -226,7 +238,7 @@ object Glicko2 {
         val trimmed = history.takeLast(200)
         val serialized = trimmed.joinToString(";") { point ->
             val cleanLabel = point.label.replace(";", ",").replace("|", "/")
-            "${point.rating}|${point.rd}|${point.volatility}|${point.gameIndex}|$cleanLabel"
+            "${point.rating}|${point.rd}|${point.volatility}|${point.gameIndex}|$cleanLabel|${point.timestampMs}"
         }
         prefs.edit().putString(KEY_HISTORY, serialized).apply()
     }
