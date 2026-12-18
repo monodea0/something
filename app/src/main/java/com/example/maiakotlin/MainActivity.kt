@@ -68,10 +68,13 @@ class MainActivity : ComponentActivity() {
                                     onDeleteGame = vm::deleteRecentGame
                                 )
 
-                                NavTab.Settings -> SettingsScreen(
-                                    state = vm.uiState,
-                                    onLadderToggled = vm::setLadderEnabled
-                                )
+                                            NavTab.Settings -> SettingsScreen(
+                state = vm.uiState,
+                onLadderToggled = vm::setLadderEnabled,
+                onImportModel = vm::importModel,
+                onEloChanged = vm::setTargetElo,
+                onUnloadModel = vm::unloadModel
+            )
                             }
 
                             FloatingNavBar(
