@@ -3,6 +3,7 @@ package com.example.maiakotlin.engine
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -14,14 +15,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.FloatBuffer
 
-/**
- * Swappable ONNX Runtime wrapper for Maia models.
- *
- * Adds:
- * - Atomic import from a SAF InputStream (temp `.part` -> rename).
- * - Model metadata inspection (`activeModelInfo`, `activeKind`) so the UI and
- *   Elo slider know whether the loaded file is Maia-1 (1100..1900) or Maia-3 (600..2600).
- */
 class MaiaEngine {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val mutex = Mutex()
@@ -29,6 +22,8 @@ class MaiaEngine {
     private var session: OrtSession? = null
     private var loadedModelPath: String? = null
     private var inputNames: Set<String> = emptySet()
+    private var boardInputName: String = "tokens"
+    private var boardInputShape: LongArray = longArrayOf(1L, 64L, 12L)
     private var expectsHistoryTensor: Boolean = false
 
     var activeModelInfo: ImportedModelInfo? = null
@@ -37,9 +32,6 @@ class MaiaEngine {
     val isLoaded: Boolean
         get() = session != null
 
-    /**
-     * Copies an imported `.onnx` stream into app storage atomically and loads it.
-     */
     suspend fun importFromStream(
         inputStream: InputStream,
         sourceDisplayName: String,
@@ -72,9 +64,6 @@ class MaiaEngine {
         loadModel(destinationFile, sourceDisplayName, preferredKind)
     }
 
-    /**
-     * Opens (or hot-swaps to) an `.onnx` model file on device storage.
-     */
     suspend fun loadModel(
         modelFile: File,
         displayName: String = modelFile.name,
@@ -98,8 +87,13 @@ class MaiaEngine {
             loadedModelPath = modelFile.absolutePath
             inputNames = newSession.inputNames
 
-            val tokenInfo = newSession.inputInfo["tokens"]?.info as? ai.onnxruntime.TensorInfo
-            expectsHistoryTensor = tokenInfo?.shape?.lastOrNull() == 97L
+            val resolvedBoardInput = resolveBoardInputName(inputNames)
+            boardInputName = resolvedBoardInput
+
+            val tensorInfo = newSession.inputInfo[resolvedBoardInput]?.info as? TensorInfo
+            val rawShape = tensorInfo?.shape
+            boardInputShape = normalizeShape(rawShape)
+            expectsHistoryTensor = (rawShape?.lastOrNull() == 97L) || ("/input/planes" in inputNames)
 
             val detectedKind = preferredKind
                 ?: MaiaModelKind.detectFrom(displayName, inputNames, expectsHistoryTensor)
@@ -108,7 +102,8 @@ class MaiaEngine {
                 displayName = displayName,
                 kind = detectedKind,
                 inputs = inputNames,
-                expectsHistory97 = expectsHistoryTensor
+                resolvedBoardInput = resolvedBoardInput,
+                shape = boardInputShape
             )
 
             val info = ImportedModelInfo(
@@ -125,26 +120,36 @@ class MaiaEngine {
         }
     }
 
+    private fun resolveBoardInputName(names: Set<String>): String = when {
+        "/input/planes" in names -> "/input/planes"
+        "tokens" in names -> "tokens"
+        else -> names.firstOrNull { "elo" !in it.lowercase() } ?: names.first()
+    }
+
+    private fun normalizeShape(raw: LongArray?): LongArray {
+        if (raw == null || raw.isEmpty()) return longArrayOf(1L, 64L, 12L)
+        return raw.map { dim -> if (dim <= 0L) 1L else dim }.toLongArray()
+    }
+
     private fun buildValidationWarning(
         displayName: String,
         kind: MaiaModelKind,
         inputs: Set<String>,
-        expectsHistory97: Boolean
+        resolvedBoardInput: String,
+        shape: LongArray
     ): String? {
         val issues = mutableListOf<String>()
         if (!displayName.lowercase().endsWith(".onnx")) {
             issues += "File doesn't end with .onnx"
         }
-        if ("tokens" !in inputs) {
-            issues += "Missing 'tokens' input tensor (found: ${inputs.joinToString()})"
+        issues += "Input '$resolvedBoardInput' shape ${shape.joinToString("x")}"
+        if ("elo_self" !in inputs && kind == MaiaModelKind.MAIA_3) {
+            issues += "No elo_self input (single-Elo checkpoint)"
         }
         if (kind == MaiaModelKind.MAIA_1) {
             issues += "Maia-1 range is 1100–1900; Elo slider clamped automatically"
         }
-        if (!expectsHistory97 && kind == MaiaModelKind.MAIA_3) {
-            issues += "Using 12-channel single-board tokens"
-        }
-        return issues.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+        return issues.joinToString(" • ")
     }
 
     suspend fun close() = withContext(Dispatchers.IO) {
@@ -171,22 +176,25 @@ class MaiaEngine {
             val clampedSelf = kind.clampElo(selfElo).toFloat()
             val clampedOppo = kind.clampElo(opponentElo).toFloat()
 
-            val tokensArray: FloatArray
-            val tokenShape: LongArray
-            if (expectsHistoryTensor) {
-                tokensArray = MaiaEncoding.historicalTokens(positions, useMoveHistory)
-                tokenShape = longArrayOf(1L, 64L, 97L)
+            val baseTokens = if (boardInputShape.lastOrNull() == 97L) {
+                MaiaEncoding.historicalTokens(positions, useMoveHistory)
             } else {
-                tokensArray = MaiaEncoding.tokenizeFen(positions.last())
-                tokenShape = longArrayOf(1L, 64L, 12L)
+                MaiaEncoding.tokenizeFen(positions.last())
+            }
+
+            val expectedElements = boardInputShape.fold(1L) { acc, d -> acc * d }.toInt().coerceAtLeast(1)
+            val fittedTokens = FloatArray(expectedElements)
+            val copyCount = minOf(baseTokens.size, expectedElements)
+            if (copyCount > 0) {
+                System.arraycopy(baseTokens, 0, fittedTokens, 0, copyCount)
             }
 
             val inputs = mutableMapOf<String, OnnxTensor>()
             try {
-                inputs["tokens"] = OnnxTensor.createTensor(
+                inputs[boardInputName] = OnnxTensor.createTensor(
                     env,
-                    FloatBuffer.wrap(tokensArray),
-                    tokenShape
+                    FloatBuffer.wrap(fittedTokens),
+                    boardInputShape
                 )
                 if ("elo_self" in inputNames) {
                     inputs["elo_self"] = OnnxTensor.createTensor(
