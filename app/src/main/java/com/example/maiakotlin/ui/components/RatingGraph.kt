@@ -1,3 +1,4 @@
+// Path: app/src/main/java/com/example/maiakotlin/ui/components/RatingGraph.kt
 package com.example.maiakotlin.ui.components
 
 import androidx.compose.foundation.Canvas
