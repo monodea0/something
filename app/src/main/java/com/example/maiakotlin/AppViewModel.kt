@@ -378,8 +378,8 @@ uiState = uiState.copy(targetElo = clamped)
                 legalUciMoves = uciMap.keys.toList(),
                 blackToMove = !currentBoard.isWhiteTurn,
                 logits = result.moveLogits,
-                temperature = resolved.temperature,
-                topP = resolved.topP
+                temperature = resolved.temperature.toDouble(),
+topP = resolved.topP.toDouble()
             )
             val chosenMove = uciMap[chosenUci] ?: run {
                 uiState = uiState.copy(
