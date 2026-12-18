@@ -2,6 +2,7 @@ package com.example.maiakotlin
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,8 +17,11 @@ import com.example.maiakotlin.chess.PieceRole
 import com.example.maiakotlin.chess.PlayerSide
 import com.example.maiakotlin.chess.Square
 import com.example.maiakotlin.chess.TimePreset
+import com.example.maiakotlin.engine.ImportedModelInfo
 import com.example.maiakotlin.engine.MaiaEncoding
 import com.example.maiakotlin.engine.MaiaEngine
+import com.example.maiakotlin.engine.MaiaModelKind
+import com.example.maiakotlin.engine.MaiaModelStorage
 import com.example.maiakotlin.engine.MaiaPlaySettings
 import com.example.maiakotlin.rating.RatingPoint
 import com.example.maiakotlin.session.SessionRepository
@@ -62,7 +66,11 @@ data class AppUiState(
     val ratingHistory: List<RatingPoint> = listOf(RatingPoint(0L, 1500.0, 180.0)),
     val soundEnabled: Boolean = true,
     val showCoordinates: Boolean = true,
-    val showLegalHints: Boolean = true
+    val showLegalHints: Boolean = true,
+    // ONNX model import state
+    val importedModel: ImportedModelInfo? = null,
+    val isImportingModel: Boolean = false,
+    val modelStatusMessage: String? = null
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -70,7 +78,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: SessionRepository = SessionRepository(
         File(application.filesDir, "maia_session.json")
     )
-    // 1. New MaiaEngine takes no constructor arguments
     private val maiaEngine: MaiaEngine = MaiaEngine()
     private val maiaPlaySettings: MaiaPlaySettings = MaiaPlaySettings()
 
@@ -81,6 +88,81 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         startClockLoop()
+        autoLoadExistingModel()
+    }
+
+    private fun autoLoadExistingModel() {
+        val activeFile = MaiaModelStorage.activeModelFile(getApplication<Application>().filesDir)
+        if (!activeFile.exists() || activeFile.length() == 0L) return
+
+        viewModelScope.launch {
+            runCatching {
+                maiaEngine.loadModel(activeFile, displayName = activeFile.name)
+            }.onSuccess { info ->
+                uiState = uiState.copy(
+                    importedModel = info,
+                    targetElo = info.kind.clampElo(uiState.targetElo),
+                    modelStatusMessage = "Loaded saved model (${info.kind.displayName})"
+                )
+            }.onFailure { err ->
+                uiState = uiState.copy(
+                    modelStatusMessage = "Failed to auto-load saved model: ${err.message}"
+                )
+            }
+        }
+    }
+
+    fun importModel(
+        uri: Uri,
+        displayName: String,
+        preferredKind: MaiaModelKind?
+    ) {
+        val app = getApplication<Application>()
+        val destFile = MaiaModelStorage.activeModelFile(app.filesDir)
+
+        viewModelScope.launch {
+            uiState = uiState.copy(
+                isImportingModel = true,
+                modelStatusMessage = "Importing $displayName..."
+            )
+
+            runCatching {
+                val inputStream = app.contentResolver.openInputStream(uri)
+                    ?: error("Could not open selected file.")
+                maiaEngine.importFromStream(
+                    inputStream = inputStream,
+                    sourceDisplayName = displayName,
+                    destinationFile = destFile,
+                    preferredKind = preferredKind
+                )
+            }.onSuccess { info ->
+                uiState = uiState.copy(
+                    importedModel = info,
+                    isImportingModel = false,
+                    targetElo = info.kind.clampElo(uiState.targetElo),
+                    modelStatusMessage = "Imported ${info.fileName} (${info.kind.displayName})"
+                )
+            }.onFailure { err ->
+                uiState = uiState.copy(
+                    isImportingModel = false,
+                    modelStatusMessage = "Import failed: ${err.message}"
+                )
+            }
+        }
+    }
+
+    fun unloadModel() {
+        val activeFile = MaiaModelStorage.activeModelFile(getApplication<Application>().filesDir)
+        viewModelScope.launch {
+            runCatching {
+                maiaEngine.close()
+                if (activeFile.exists()) activeFile.delete()
+            }
+            uiState = uiState.copy(
+                importedModel = null,
+                modelStatusMessage = "Model unloaded (using legal-move fallback)"
+            )
+        }
     }
 
     private fun loadInitialState(): AppUiState {
@@ -127,7 +209,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTargetElo(elo: Int) {
-        val clamped = elo.coerceIn(600, 2600)
+        val kind = uiState.importedModel?.kind
+        val clamped = kind?.clampElo(elo) ?: elo.coerceIn(600, 2600)
         uiState = uiState.copy(targetElo = clamped)
     }
 
@@ -275,7 +358,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            // 2. If the ONNX model is loaded, ask MaiaEngine; otherwise pick a legal fallback move
             val chosenMove = if (maiaEngine.isLoaded) {
                 val uciMap = legalMoves.associateBy { move -> move.toUci() }
                 val fen = currentBoard.toFen()
@@ -342,7 +424,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun offerDraw() {
         if (!uiState.gameActive || uiState.gameResult != null) return
-        // 3. Simple safe default until we wire MaiaOutcome.whiteScore(...) into the UI
         uiState = uiState.copy(statusBanner = "Maia declined draw")
     }
 
@@ -486,7 +567,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         clockJob?.cancel()
-        // 4. Close the native ONNX session synchronously during ViewModel cleanup
         runBlocking { maiaEngine.close() }
     }
 
