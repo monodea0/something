@@ -42,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
+import com.example.maiakotlin.engine.MaiaModelKind
+import com.example.maiakotlin.ui.MaiaModelImportSection
 import com.example.maiakotlin.ui.components.BoardCustomizerDialog
 import com.example.maiakotlin.ui.theme.BoardThemePrefs
 import java.io.File
@@ -52,6 +54,9 @@ import java.util.zip.ZipInputStream
 fun SettingsScreen(
     state: AppUiState,
     onLadderToggled: (Boolean) -> Unit,
+    onImportModel: (uri: Uri, displayName: String, preferredKind: MaiaModelKind?) -> Unit = { _, _, _ -> },
+    onEloChanged: (Int) -> Unit = {},
+    onUnloadModel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -256,21 +261,16 @@ fun SettingsScreen(
 
         HorizontalDivider(color = dividerColor, thickness = 1.dp)
 
-        // Engine info row
-        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-            Text(
-                text = "Engine",
-                color = Color(0xFFF4EFEA),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Maia-3 local runner (shell stub active)",
-                color = Color(0xFF9E958C),
-                fontSize = 13.sp
-            )
-        }
+        // Maia ONNX Model importer + Gen 1 / Maia-3 chips + adaptive Elo slider
+        MaiaModelImportSection(
+            activeModel = state.importedModel,
+            targetElo = state.targetElo,
+            isImporting = state.isImportingModel,
+            statusMessage = state.modelStatusMessage,
+            onImportUri = onImportModel,
+            onEloChanged = onEloChanged,
+            onUnloadModel = onUnloadModel
+        )
 
         Spacer(modifier = Modifier.height(84.dp))
     }
@@ -278,7 +278,6 @@ fun SettingsScreen(
 
 private fun importPieceSetZip(context: android.content.Context, zipUri: Uri): Int {
     val destDir = File(context.filesDir, "piece_sets/custom").apply {
-        // Clean out old files so mixing sets (e.g. old PNG + new SVG) never happens
         if (exists()) deleteRecursively()
         mkdirs()
     }
