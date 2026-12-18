@@ -9,19 +9,18 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.FloatBuffer
 
 /**
- * Swappable ONNX Runtime wrapper for Maia-3 models.
+ * Swappable ONNX Runtime wrapper for Maia models.
  *
- * Key design choices:
- * - Loads any `.onnx` file from disk (`File`), so you never have to bundle a
- *   200MB+ model inside the APK.
- * - Uses a [Mutex] so only one inference runs at a time (prevents race conditions).
- * - Inspects the model's input tensor shape dynamically to decide whether to feed
- *   `[1, 64, 12]` (single board) or `[1, 64, 97]` (8-ply history window).
+ * Adds:
+ * - Atomic import from a SAF InputStream (temp `.part` -> rename).
+ * - Model metadata inspection (`activeModelInfo`, `activeKind`) so the UI and
+ *   Elo slider know whether the loaded file is Maia-1 (1100..1900) or Maia-3 (600..2600).
  */
 class MaiaEngine {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
@@ -32,19 +31,61 @@ class MaiaEngine {
     private var inputNames: Set<String> = emptySet()
     private var expectsHistoryTensor: Boolean = false
 
+    var activeModelInfo: ImportedModelInfo? = null
+        private set
+
     val isLoaded: Boolean
         get() = session != null
 
     /**
+     * Copies an imported `.onnx` stream into app storage atomically and loads it.
+     */
+    suspend fun importFromStream(
+        inputStream: InputStream,
+        sourceDisplayName: String,
+        destinationFile: File,
+        preferredKind: MaiaModelKind? = null
+    ): ImportedModelInfo = withContext(Dispatchers.IO) {
+        destinationFile.parentFile?.mkdirs()
+        val tempFile = File(destinationFile.parentFile, "${destinationFile.name}.part")
+
+        try {
+            FileOutputStream(tempFile).use { output ->
+                val buffer = ByteArray(16 * 1024)
+                while (true) {
+                    val read = inputStream.read(buffer)
+                    if (read == -1) break
+                    output.write(buffer, 0, read)
+                }
+            }
+            require(tempFile.length() > 0L) { "Imported ONNX file is empty." }
+
+            if (destinationFile.exists()) destinationFile.delete()
+            check(tempFile.renameTo(destinationFile)) {
+                "Failed to move imported model to ${destinationFile.absolutePath}"
+            }
+        } finally {
+            runCatching { inputStream.close() }
+            if (tempFile.exists()) tempFile.delete()
+        }
+
+        loadModel(destinationFile, sourceDisplayName, preferredKind)
+    }
+
+    /**
      * Opens (or hot-swaps to) an `.onnx` model file on device storage.
      */
-    suspend fun loadModel(modelFile: File) = withContext(Dispatchers.IO) {
+    suspend fun loadModel(
+        modelFile: File,
+        displayName: String = modelFile.name,
+        preferredKind: MaiaModelKind? = null
+    ): ImportedModelInfo = withContext(Dispatchers.IO) {
         require(modelFile.exists() && modelFile.length() > 0L) {
             "Model file not found or empty: ${modelFile.absolutePath}"
         }
         mutex.withLock {
-            if (loadedModelPath == modelFile.absolutePath && session != null) {
-                return@withLock
+            if (loadedModelPath == modelFile.absolutePath && session != null && activeModelInfo != null) {
+                return@withLock activeModelInfo!!
             }
             session?.close()
             session = null
@@ -57,28 +98,65 @@ class MaiaEngine {
             loadedModelPath = modelFile.absolutePath
             inputNames = newSession.inputNames
 
-            // Check whether the model expects the 97-channel history tensor
-            // or the compact 12-channel single-board tensor.
             val tokenInfo = newSession.inputInfo["tokens"]?.info as? ai.onnxruntime.TensorInfo
             expectsHistoryTensor = tokenInfo?.shape?.lastOrNull() == 97L
+
+            val detectedKind = preferredKind
+                ?: MaiaModelKind.detectFrom(displayName, inputNames, expectsHistoryTensor)
+
+            val warning = buildValidationWarning(
+                displayName = displayName,
+                kind = detectedKind,
+                inputs = inputNames,
+                expectsHistory97 = expectsHistoryTensor
+            )
+
+            val info = ImportedModelInfo(
+                fileName = displayName,
+                filePath = modelFile.absolutePath,
+                sizeBytes = modelFile.length(),
+                kind = detectedKind,
+                inputNames = inputNames.sorted(),
+                expectsHistory97 = expectsHistoryTensor,
+                warning = warning
+            )
+            activeModelInfo = info
+            info
         }
     }
 
-    /**
-     * Releases native ONNX memory when shutting down or switching models.
-     */
+    private fun buildValidationWarning(
+        displayName: String,
+        kind: MaiaModelKind,
+        inputs: Set<String>,
+        expectsHistory97: Boolean
+    ): String? {
+        val issues = mutableListOf<String>()
+        if (!displayName.lowercase().endsWith(".onnx")) {
+            issues += "File doesn't end with .onnx"
+        }
+        if ("tokens" !in inputs) {
+            issues += "Missing 'tokens' input tensor (found: ${inputs.joinToString()})"
+        }
+        if (kind == MaiaModelKind.MAIA_1) {
+            issues += "Maia-1 range is 1100–1900; Elo slider clamped automatically"
+        }
+        if (!expectsHistory97 && kind == MaiaModelKind.MAIA_3) {
+            issues += "Using 12-channel single-board tokens"
+        }
+        return issues.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+    }
+
     suspend fun close() = withContext(Dispatchers.IO) {
         mutex.withLock {
             session?.close()
             session = null
             loadedModelPath = null
             inputNames = emptySet()
+            activeModelInfo = null
         }
     }
 
-    /**
-     * Runs one forward pass and returns raw `4352` move logits + optional L/D/W value head.
-     */
     suspend fun predict(
         positions: List<String>,
         selfElo: Int,
@@ -89,8 +167,9 @@ class MaiaEngine {
             val activeSession = session
                 ?: error("MaiaEngine: no model loaded. Call loadModel(file) first.")
 
-            val clampedSelf = MaiaConfig.normalizeRating(selfElo).toFloat()
-            val clampedOppo = MaiaConfig.normalizeRating(opponentElo).toFloat()
+            val kind = activeModelInfo?.kind ?: MaiaModelKind.CUSTOM
+            val clampedSelf = kind.clampElo(selfElo).toFloat()
+            val clampedOppo = kind.clampElo(opponentElo).toFloat()
 
             val tokensArray: FloatArray
             val tokenShape: LongArray
@@ -142,10 +221,6 @@ class MaiaEngine {
         }
     }
 
-    /**
-     * Downloads an `.onnx` file to app storage (temp file -> atomic rename so a
-     * dropped connection never leaves a half-written corrupted model).
-     */
     suspend fun downloadModel(
         url: String,
         destinationFile: File,
