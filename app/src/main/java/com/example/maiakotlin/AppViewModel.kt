@@ -266,7 +266,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             delay(250)
 
             val currentBoard = uiState.board
-            val legalMoves = ChessRules.legalMoves(currentBoard)
+            val legalMoves = ChessRules.generateLegalMoves(currentBoard)
             if (legalMoves.isEmpty()) {
                 concludeGame(
                     if (uiState.playerIsWhite) GameResult.WhiteWins else GameResult.BlackWins,
@@ -277,10 +277,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
             // 2. If the ONNX model is loaded, ask MaiaEngine; otherwise pick a legal fallback move
             val chosenMove = if (maiaEngine.isLoaded) {
-                val uciMap = legalMoves.associateBy { move ->
-                    val promo = move.promotion?.symbol?.lowercaseChar()?.toString() ?: ""
-                    "${move.from.algebraic}${move.to.algebraic}$promo"
-                }
+                val uciMap = legalMoves.associateBy { move -> move.toUci() }
                 val fen = currentBoard.toFen()
                 val resolved = maiaPlaySettings.forFen(fen)
                 val result = maiaEngine.predict(
@@ -290,7 +287,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 val chosenUci = MaiaEncoding.sampleLegalMove(
                     legalUciMoves = uciMap.keys.toList(),
-                    blackToMove = !currentBoard.whiteToMove,
+                    blackToMove = !currentBoard.isWhiteTurn,
                     logits = result.moveLogits,
                     temperature = resolved.temperature,
                     topP = resolved.topP
