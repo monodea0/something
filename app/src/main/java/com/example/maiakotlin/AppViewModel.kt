@@ -358,25 +358,35 @@ uiState = uiState.copy(targetElo = clamped)
                 return@launch
             }
 
-            val chosenMove = if (maiaEngine.isLoaded) {
-                val uciMap = legalMoves.associateBy { move -> move.toUci() }
-                val fen = currentBoard.toFen()
-                val resolved = maiaPlaySettings.forFen(fen)
-                val result = maiaEngine.predict(
-                    positions = listOf(fen),
-                    selfElo = uiState.targetElo,
-                    opponentElo = uiState.playerRating.toInt()
+                        if (!maiaEngine.isLoaded) {
+                uiState = uiState.copy(
+                    isMaiaThinking = false,
+                    statusBanner = "Import a Maia .onnx model in Settings to play"
                 )
-                val chosenUci = MaiaEncoding.sampleLegalMove(
-                    legalUciMoves = uciMap.keys.toList(),
-                    blackToMove = !currentBoard.isWhiteTurn,
-                    logits = result.moveLogits,
-                    temperature = resolved.temperature,
-                    topP = resolved.topP
+                return@launch
+            }
+
+            val uciMap = legalMoves.associateBy { move -> move.toUci() }
+            val fen = currentBoard.toFen()
+            val resolved = maiaPlaySettings.forFen(fen)
+            val result = maiaEngine.predict(
+                positions = listOf(fen),
+                selfElo = uiState.importedModel?.fixedElo ?: uiState.targetElo,
+                opponentElo = uiState.playerRating.toInt()
+            )
+            val chosenUci = MaiaEncoding.sampleLegalMove(
+                legalUciMoves = uciMap.keys.toList(),
+                blackToMove = !currentBoard.isWhiteTurn,
+                logits = result.moveLogits,
+                temperature = resolved.temperature,
+                topP = resolved.topP
+            )
+            val chosenMove = uciMap[chosenUci] ?: run {
+                uiState = uiState.copy(
+                    isMaiaThinking = false,
+                    statusBanner = "Maia returned unmapped move: $chosenUci"
                 )
-                uciMap[chosenUci] ?: legalMoves.random()
-            } else {
-                legalMoves.random()
+                return@launch
             }
 
             val moved = currentBoard.tryApplyMove(
