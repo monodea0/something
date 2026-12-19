@@ -1,6 +1,5 @@
 package com.example.maiakotlin.ui.screens
 
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,449 +7,220 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
-import com.example.maiakotlin.chess.BoardState
-import com.example.maiakotlin.chess.ChessPiece
-import com.example.maiakotlin.chess.PieceRole
-import com.example.maiakotlin.chess.Square
+import com.example.maiakotlin.R
 import com.example.maiakotlin.engine.MaiaModelKind
-import com.example.maiakotlin.ui.MaiaModelImportSection
-import com.example.maiakotlin.ui.components.BoardCustomizerDialog
-import com.example.maiakotlin.ui.theme.BoardThemePrefs
-import java.io.File
-import java.io.FileOutputStream
-import java.util.zip.ZipInputStream
+import com.example.maiakotlin.ui.theme.*
 
 @Composable
 fun SettingsScreen(
     state: AppUiState,
     onLadderToggled: (Boolean) -> Unit,
-    onImportModel: (uri: Uri, displayName: String, preferredKind: MaiaModelKind?) -> Unit = { _, _, _ -> },
-    onEloChanged: (Int) -> Unit = {},
-    onUnloadModel: () -> Unit = {},
-    modifier: Modifier = Modifier
+    onImportModel: (Uri, String, MaiaModelKind?) -> Unit,
+    onEloChanged: (Int) -> Unit,
+    onUnloadModel: () -> Unit,
+    onExportPgnZip: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    LaunchedEffect(Unit) {
-        BoardThemePrefs.init(context)
-    }
-    val boardTheme = BoardThemePrefs.currentTheme
-    var showColorMixer by remember { mutableStateOf(false) }
-    var pieceRevision by remember(boardTheme.pieceSetName) { mutableStateOf(0) }
-    var pieceStatusText by remember(boardTheme.pieceSetName) {
-        mutableStateOf(
-            if (boardTheme.pieceSetName == "custom") {
-                "Custom Lichess piece set active • Tap to replace"
-            } else {
-                "Default set (${boardTheme.pieceSetName}) • Tap to import .zip"
-            }
-        )
-    }
+    var selectedKind by remember { mutableStateOf<MaiaModelKind?>(null) }
 
-    val zipPickerLauncher = rememberLauncherForActivityResult(
+    val modelPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
+    ) { uri ->
         if (uri != null) {
-            val importedCount = importPieceSetZip(context.applicationContext, uri)
-            if (importedCount > 0) {
-                BoardThemePrefs.saveAndApply(context, boardTheme.copy(pieceSetName = "custom"))
-                pieceRevision++
-                pieceStatusText = "Imported $importedCount custom piece files (SVG/PNG)"
-            } else {
-                pieceStatusText = "No piece files found inside .zip (expected wp.svg..bk.svg)"
-            }
+            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "maia_model.onnx"
+            onImportModel(uri, name, selectedKind)
         }
     }
 
-    if (showColorMixer) {
-        BoardCustomizerDialog(
-            currentTheme = boardTheme,
-            onThemeChanged = { updated ->
-                BoardThemePrefs.saveAndApply(context, updated)
-            },
-            onDismiss = { showColorMixer = false }
-        )
-    }
-
-    val obsidianBg = Color(0xFF0A0908)
-    val amberAccent = Color(0xFFF5B041)
-    val dividerColor = Color(0xFF231F1B)
-
-    Column(
-        modifier = modifier
+    LazyColumn(
+        modifier = Modifier
             .fillMaxSize()
-            .background(obsidianBg)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .background(ObsidianBg)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Text(
-            text = "Settings",
-            color = Color(0xFFF4EFEA),
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold
-        )
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_maia_pawn),
+                    contentDescription = "Maia Pawn",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.dp, ActiveAmber, RoundedCornerShape(10.dp))
+                )
+                Text(
+                    text = "Settings",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+            }
+        }
 
-        // Live reactive mini-board preview synced with HomeScreen
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "BOARD PREVIEW",
-                color = Color(0xFF9E958C),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.4.sp
-            )
-            Box(
+        // Rated / Glicko-2 toggle
+        item {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(176.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, Color(0xFF2E2822), RoundedCornerShape(16.dp))
-                    .clickable { showColorMixer = true },
-                contentAlignment = Alignment.Center
+                    .background(PillSurface)
+                    .border(1.dp, PillBorder, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                SettingsMiniBoard(
-                    board = state.board,
-                    lightSquare = boardTheme.lightTileColor,
-                    darkSquare = boardTheme.darkTileColor,
-                    pieceSetName = boardTheme.pieceSetName,
-                    revision = pieceRevision,
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Rated Ladder (Glicko-2)", fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Text("Unlimited time games stay unrated", fontSize = 12.sp, color = TextMuted)
+                }
+                Switch(
+                    checked = state.ladderEnabled,
+                    onCheckedChange = onLadderToggled
+                )
+            }
+        }
+
+        // PGN History ZIP Export card with custom amber pawn badge
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(ActiveAmberBg)
+                    .border(1.dp, ActiveAmber, RoundedCornerShape(18.dp))
+                    .clickable { onExportPgnZip() }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
                     modifier = Modifier
-                        .size(176.dp)
-                        .aspectRatio(1f)
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianBg)
+                        .border(1.dp, ActiveAmber, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_maia_pawn),
+                        contentDescription = "Export PGN ZIP icon",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Archive,
+                        contentDescription = null,
+                        tint = ActiveAmber,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(2.dp)
+                            .size(15.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(ObsidianBg.copy(alpha = 0.9f))
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Export PGN History (.zip)",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ActiveAmber
+                    )
+                    Text(
+                        text = "Bundle all games + all_games.pgn and share",
+                        fontSize = 12.sp,
+                        color = TextMuted
+                    )
+                }
+            }
+        }
+
+        // Target Elo
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(PillSurface)
+                    .border(1.dp, PillBorder, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Maia Target Elo: ${state.targetElo}", fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                Slider(
+                    value = state.targetElo.toFloat(),
+                    onValueChange = { onEloChanged(it.toInt()) },
+                    valueRange = 1100f..1900f
                 )
             }
         }
 
-        // Glicko-2 Ladder toggle
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        // ONNX Model Import
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(PillSurface)
+                    .border(1.dp, PillBorder, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Maia ONNX Model", fontWeight = FontWeight.SemiBold, color = TextPrimary)
                 Text(
-                    text = "Glicko-2 Ladder",
-                    color = Color(0xFFF4EFEA),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = state.importedModel?.let { "${it.fileName} (${it.kind.displayName})" }
+                        ?: "No model imported",
+                    fontSize = 12.sp,
+                    color = TextMuted
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Track ratings automatically",
-                    color = Color(0xFF9E958C),
-                    fontSize = 13.sp
-                )
-            }
-            Switch(
-                checked = state.ladderEnabled,
-                onCheckedChange = onLadderToggled,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color(0xFF14110E),
-                    checkedTrackColor = amberAccent,
-                    uncheckedThumbColor = Color(0xFFB7AEA4),
-                    uncheckedTrackColor = Color(0xFF2B2622)
-                )
-            )
-        }
-
-        HorizontalDivider(color = dividerColor, thickness = 1.dp)
-
-        // Board Tile Color Mixer row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showColorMixer = true }
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f).padding(end = 12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Palette,
-                    contentDescription = "Board Colors",
-                    tint = amberAccent,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column(modifier = Modifier.padding(start = 12.dp)) {
-                    Text(
-                        text = "Board Tile Colors",
-                        color = Color(0xFFF4EFEA),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Customize light & dark squares",
-                        color = Color(0xFF9E958C),
-                        fontSize = 13.sp
-                    )
+                if (state.modelStatusMessage != null) {
+                    Text(state.modelStatusMessage, fontSize = 12.sp, color = ActiveAmber)
                 }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color.Transparent,
-                modifier = Modifier.size(width = 44.dp, height = 28.dp)
-            ) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .background(boardTheme.lightTileColor)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .background(boardTheme.darkTileColor)
-                    )
-                }
-            }
-        }
-
-        HorizontalDivider(color = dividerColor, thickness = 1.dp)
-
-        // Import Chess Pieces (.zip) row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    zipPickerLauncher.launch(
-                        arrayOf(
-                            "application/zip",
-                            "application/x-zip-compressed",
-                            "application/octet-stream",
-                            "*/*"
-                        )
-                    )
-                }
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f).padding(end = 12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.FolderOpen,
-                    contentDescription = "Import Pieces",
-                    tint = amberAccent,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column(modifier = Modifier.padding(start = 12.dp)) {
-                    Text(
-                        text = "Import Chess Pieces",
-                        color = Color(0xFFF4EFEA),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = pieceStatusText,
-                        color = Color(0xFF9E958C),
-                        fontSize = 13.sp,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        }
-
-        HorizontalDivider(color = dividerColor, thickness = 1.dp)
-
-        // Maia ONNX Model importer + Gen 1 / Maia-3 chips + adaptive Elo slider
-        MaiaModelImportSection(
-            activeModel = state.importedModel,
-            targetElo = state.targetElo,
-            isImporting = state.isImportingModel,
-            statusMessage = state.modelStatusMessage,
-            onImportUri = onImportModel,
-            onEloChanged = onEloChanged,
-            onUnloadModel = onUnloadModel
-        )
-
-        Spacer(modifier = Modifier.height(84.dp))
-    }
-}
-
-@Composable
-private fun SettingsMiniBoard(
-    board: BoardState,
-    lightSquare: Color,
-    darkSquare: Color,
-    pieceSetName: String,
-    revision: Int,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val customBitmaps = remember(pieceSetName, revision) {
-        if (pieceSetName == "custom") loadSettingsCustomPieceBitmaps(context.filesDir) else emptyMap()
-    }
-
-    Column(modifier = modifier) {
-        for (row in 0..7) {
-            val rank = 7 - row
-            Row(modifier = Modifier.weight(1f)) {
-                for (col in 0..7) {
-                    val sq = Square(col, rank)
-                    val isLight = (col + rank) % 2 == 1
-                    val piece = board.pieceAt(sq)
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(if (isLight) lightSquare else darkSquare),
-                        contentAlignment = Alignment.Center
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { modelPicker.launch(arrayOf("*/*")) },
+                        enabled = !state.isImportingModel
                     ) {
-                        if (piece != null) {
-                            val code = settingsPieceCode(piece)
-                            val customBitmap = customBitmaps[code]
-                            if (customBitmap != null) {
-                                Image(
-                                    bitmap = customBitmap,
-                                    contentDescription = code,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(2.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = settingsPieceUnicode(piece),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (piece.isWhite) Color(0xFFFFFDF9) else Color(0xFF14110E)
-                                )
-                            }
+                        Icon(Icons.Rounded.FileOpen, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.isImportingModel) "Importing..." else "Import .onnx")
+                    }
+                    if (state.importedModel != null) {
+                        OutlinedButton(onClick = onUnloadModel) {
+                            Text("Unload")
                         }
                     }
                 }
             }
         }
     }
-}
-
-private fun settingsPieceCode(piece: ChessPiece): String {
-    val side = if (piece.isWhite) "w" else "b"
-    val role = when (piece.role) {
-        PieceRole.King -> "k"
-        PieceRole.Queen -> "q"
-        PieceRole.Rook -> "r"
-        PieceRole.Bishop -> "b"
-        PieceRole.Knight -> "n"
-        PieceRole.Pawn -> "p"
-    }
-    return "$side$role"
-}
-
-private fun loadSettingsCustomPieceBitmaps(filesDir: File): Map<String, ImageBitmap> {
-    val dir = File(filesDir, "piece_sets/custom")
-    if (!dir.exists() || !dir.isDirectory) return emptyMap()
-    val codes = listOf("wk", "wq", "wr", "wb", "wn", "wp", "bk", "bq", "br", "bb", "bn", "bp")
-    val extensions = listOf("png", "webp", "jpg")
-    val result = mutableMapOf<String, ImageBitmap>()
-    for (code in codes) {
-        for (ext in extensions) {
-            val file = File(dir, "$code.$ext")
-            if (file.exists()) {
-                val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
-                if (bmp != null) {
-                    result[code] = bmp.asImageBitmap()
-                    break
-                }
-            }
-        }
-    }
-    return result
-}
-
-private fun settingsPieceUnicode(piece: ChessPiece): String = when (piece.role) {
-    PieceRole.King -> if (piece.isWhite) "♔" else "♚"
-    PieceRole.Queen -> if (piece.isWhite) "♕" else "♛"
-    PieceRole.Rook -> if (piece.isWhite) "♖" else "♜"
-    PieceRole.Bishop -> if (piece.isWhite) "♗" else "♝"
-    PieceRole.Knight -> if (piece.isWhite) "♘" else "♞"
-    PieceRole.Pawn -> if (piece.isWhite) "♙" else "♟"
-}
-
-private fun importPieceSetZip(context: android.content.Context, zipUri: Uri): Int {
-    val destDir = File(context.filesDir, "piece_sets/custom").apply {
-        if (exists()) deleteRecursively()
-        mkdirs()
-    }
-    var imported = 0
-    val supportedExtensions = listOf(".svg", ".png", ".webp", ".jpg")
-
-    runCatching {
-        context.contentResolver.openInputStream(zipUri)?.use { inputStream ->
-            ZipInputStream(inputStream).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) {
-                        val lower = File(entry.name).name.lowercase()
-                        if (supportedExtensions.any { lower.endsWith(it) }) {
-                            val outFile = File(destDir, lower)
-                            FileOutputStream(outFile).use { out ->
-                                zip.copyTo(out)
-                            }
-                            imported++
-                        }
-                    }
-                    zip.closeEntry()
-                    entry = zip.nextEntry
-                }
-            }
-        }
-    }
-    return imported
 }
