@@ -1,15 +1,20 @@
 package com.example.maiakotlin.ui.screens
 
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,12 +41,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
+import com.example.maiakotlin.chess.BoardState
+import com.example.maiakotlin.chess.ChessPiece
+import com.example.maiakotlin.chess.PieceRole
+import com.example.maiakotlin.chess.Square
 import com.example.maiakotlin.engine.MaiaModelKind
 import com.example.maiakotlin.ui.MaiaModelImportSection
 import com.example.maiakotlin.ui.components.BoardCustomizerDialog
@@ -65,6 +78,7 @@ fun SettingsScreen(
     }
     val boardTheme = BoardThemePrefs.currentTheme
     var showColorMixer by remember { mutableStateOf(false) }
+    var pieceRevision by remember(boardTheme.pieceSetName) { mutableStateOf(0) }
     var pieceStatusText by remember(boardTheme.pieceSetName) {
         mutableStateOf(
             if (boardTheme.pieceSetName == "custom") {
@@ -82,6 +96,7 @@ fun SettingsScreen(
             val importedCount = importPieceSetZip(context.applicationContext, uri)
             if (importedCount > 0) {
                 BoardThemePrefs.saveAndApply(context, boardTheme.copy(pieceSetName = "custom"))
+                pieceRevision++
                 pieceStatusText = "Imported $importedCount custom piece files (SVG/PNG)"
             } else {
                 pieceStatusText = "No piece files found inside .zip (expected wp.svg..bk.svg)"
@@ -117,6 +132,37 @@ fun SettingsScreen(
             fontSize = 30.sp,
             fontWeight = FontWeight.Bold
         )
+
+        // Live reactive mini-board preview synced with HomeScreen
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "BOARD PREVIEW",
+                color = Color(0xFF9E958C),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.4.sp
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(176.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, Color(0xFF2E2822), RoundedCornerShape(16.dp))
+                    .clickable { showColorMixer = true },
+                contentAlignment = Alignment.Center
+            ) {
+                SettingsMiniBoard(
+                    board = state.board,
+                    lightSquare = boardTheme.lightTileColor,
+                    darkSquare = boardTheme.darkTileColor,
+                    pieceSetName = boardTheme.pieceSetName,
+                    revision = pieceRevision,
+                    modifier = Modifier
+                        .size(176.dp)
+                        .aspectRatio(1f)
+                )
+            }
+        }
 
         // Glicko-2 Ladder toggle
         Row(
@@ -274,6 +320,107 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(84.dp))
     }
+}
+
+@Composable
+private fun SettingsMiniBoard(
+    board: BoardState,
+    lightSquare: Color,
+    darkSquare: Color,
+    pieceSetName: String,
+    revision: Int,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val customBitmaps = remember(pieceSetName, revision) {
+        if (pieceSetName == "custom") loadSettingsCustomPieceBitmaps(context.filesDir) else emptyMap()
+    }
+
+    Column(modifier = modifier) {
+        for (row in 0..7) {
+            val rank = 7 - row
+            Row(modifier = Modifier.weight(1f)) {
+                for (col in 0..7) {
+                    val sq = Square(col, rank)
+                    val isLight = (col + rank) % 2 == 1
+                    val piece = board.pieceAt(sq)
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(if (isLight) lightSquare else darkSquare),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (piece != null) {
+                            val code = settingsPieceCode(piece)
+                            val customBitmap = customBitmaps[code]
+                            if (customBitmap != null) {
+                                Image(
+                                    bitmap = customBitmap,
+                                    contentDescription = code,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(2.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = settingsPieceUnicode(piece),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (piece.isWhite) Color(0xFFFFFDF9) else Color(0xFF14110E)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun settingsPieceCode(piece: ChessPiece): String {
+    val side = if (piece.isWhite) "w" else "b"
+    val role = when (piece.role) {
+        PieceRole.King -> "k"
+        PieceRole.Queen -> "q"
+        PieceRole.Rook -> "r"
+        PieceRole.Bishop -> "b"
+        PieceRole.Knight -> "n"
+        PieceRole.Pawn -> "p"
+    }
+    return "$side$role"
+}
+
+private fun loadSettingsCustomPieceBitmaps(filesDir: File): Map<String, ImageBitmap> {
+    val dir = File(filesDir, "piece_sets/custom")
+    if (!dir.exists() || !dir.isDirectory) return emptyMap()
+    val codes = listOf("wk", "wq", "wr", "wb", "wn", "wp", "bk", "bq", "br", "bb", "bn", "bp")
+    val extensions = listOf("png", "webp", "jpg")
+    val result = mutableMapOf<String, ImageBitmap>()
+    for (code in codes) {
+        for (ext in extensions) {
+            val file = File(dir, "$code.$ext")
+            if (file.exists()) {
+                val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+                if (bmp != null) {
+                    result[code] = bmp.asImageBitmap()
+                    break
+                }
+            }
+        }
+    }
+    return result
+}
+
+private fun settingsPieceUnicode(piece: ChessPiece): String = when (piece.role) {
+    PieceRole.King -> if (piece.isWhite) "♔" else "♚"
+    PieceRole.Queen -> if (piece.isWhite) "♕" else "♛"
+    PieceRole.Rook -> if (piece.isWhite) "♖" else "♜"
+    PieceRole.Bishop -> if (piece.isWhite) "♗" else "♝"
+    PieceRole.Knight -> if (piece.isWhite) "♘" else "♞"
+    PieceRole.Pawn -> if (piece.isWhite) "♙" else "♟"
 }
 
 private fun importPieceSetZip(context: android.content.Context, zipUri: Uri): Int {
