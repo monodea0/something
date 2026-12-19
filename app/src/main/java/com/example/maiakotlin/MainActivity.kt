@@ -2,6 +2,7 @@ package com.example.maiakotlin
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -100,7 +101,25 @@ class MainActivity : ComponentActivity() {
                                         onLadderToggled = vm::setLadderEnabled,
                                         onImportModel = vm::importModel,
                                         onEloChanged = vm::setTargetElo,
-                                        onUnloadModel = vm::unloadModel
+                                        onUnloadModel = vm::unloadModel,
+                                        onExportPgnZip = {
+                                            val zipFile = vm.exportPgnHistoryZip(this@MainActivity)
+                                            if (zipFile == null || !zipFile.exists()) {
+                                                Toast.makeText(this@MainActivity, "No PGNs to export", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                val uri = FileProvider.getUriForFile(
+                                                    this@MainActivity,
+                                                    "${packageName}.fileprovider",
+                                                    zipFile
+                                                )
+                                                val share = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "application/zip"
+                                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                startActivity(Intent.createChooser(share, "Share PGN History ZIP"))
+                                            }
+                                        }
                                     )
                                 }
 
