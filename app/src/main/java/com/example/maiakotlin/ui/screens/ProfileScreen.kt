@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,7 +42,8 @@ import kotlin.math.roundToInt
 @Composable
 fun ProfileScreen(
     state: AppUiState,
-    onDeleteGame: (String) -> Unit
+    onDeleteGame: (String) -> Unit,
+    onOpenTournament: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val avatarFile = remember(context) {
@@ -176,7 +178,10 @@ fun ProfileScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
                         text = "Dea",
                         fontSize = 30.sp,
@@ -189,6 +194,20 @@ fun ProfileScreen(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         color = ActiveAmber
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenTournament,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(ActiveAmberBg)
+                        .border(1.dp, ActiveAmber, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EmojiEvents,
+                        contentDescription = "Round-Robin Tournament",
+                        tint = ActiveAmber
                     )
                 }
             }
