@@ -1,10 +1,12 @@
 package com.example.maiakotlin.ui.screens
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,12 +24,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
 import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
+import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
@@ -40,6 +47,12 @@ fun HomeScreen(
     onStartGame: () -> Unit,
     onOpenAnalysis: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        BoardThemePrefs.init(context)
+    }
+    val boardTheme = BoardThemePrefs.currentTheme
+
     val quickPresets = listOf(
         TimePreset.Bullet1_0,
         TimePreset.Blitz3_2,
@@ -315,7 +328,10 @@ fun HomeScreen(
                 ) {
                     MiniBoardPreview(
                         board = miniBoardState,
-                        flipped = state.sideChoice == PlayerSide.Black
+                        flipped = state.sideChoice == PlayerSide.Black,
+                        lightSquare = boardTheme.lightTileColor,
+                        darkSquare = boardTheme.darkTileColor,
+                        pieceSetName = boardTheme.pieceSetName
                     )
                 }
 
@@ -435,10 +451,15 @@ fun HomeScreen(
 @Composable
 private fun MiniBoardPreview(
     board: BoardState,
-    flipped: Boolean
+    flipped: Boolean,
+    lightSquare: Color,
+    darkSquare: Color,
+    pieceSetName: String
 ) {
-    val lightSquare = Color(0xFFDFC8A2)
-    val darkSquare = Color(0xFF8C6A4A)
+    val context = LocalContext.current
+    val customBitmaps = remember(pieceSetName) {
+        if (pieceSetName == "custom") loadCustomPieceBitmaps(context.filesDir) else emptyMap()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         for (row in 0..7) {
@@ -458,17 +479,65 @@ private fun MiniBoardPreview(
                         contentAlignment = Alignment.Center
                     ) {
                         if (piece != null) {
-                            Text(
-                                text = miniPieceUnicode(piece),
-                                fontSize = 13.sp,
-                                color = if (piece.isWhite) Color.White else Color(0xFF1A1A1A)
-                            )
+                            val code = pieceCode(piece)
+                            val customBitmap = customBitmaps[code]
+                            if (customBitmap != null) {
+                                Image(
+                                    bitmap = customBitmap,
+                                    contentDescription = code,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(2.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = miniPieceUnicode(piece),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (piece.isWhite) Color(0xFFFFFDF9) else Color(0xFF14110E)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun pieceCode(piece: ChessPiece): String {
+    val side = if (piece.isWhite) "w" else "b"
+    val role = when (piece.role) {
+        PieceRole.King -> "k"
+        PieceRole.Queen -> "q"
+        PieceRole.Rook -> "r"
+        PieceRole.Bishop -> "b"
+        PieceRole.Knight -> "n"
+        PieceRole.Pawn -> "p"
+    }
+    return "$side$role"
+}
+
+private fun loadCustomPieceBitmaps(filesDir: File): Map<String, ImageBitmap> {
+    val dir = File(filesDir, "piece_sets/custom")
+    if (!dir.exists() || !dir.isDirectory) return emptyMap()
+    val codes = listOf("wk", "wq", "wr", "wb", "wn", "wp", "bk", "bq", "br", "bb", "bn", "bp")
+    val extensions = listOf("png", "webp", "jpg")
+    val result = mutableMapOf<String, ImageBitmap>()
+    for (code in codes) {
+        for (ext in extensions) {
+            val file = File(dir, "$code.$ext")
+            if (file.exists()) {
+                val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+                if (bmp != null) {
+                    result[code] = bmp.asImageBitmap()
+                    break
+                }
+            }
+        }
+    }
+    return result
 }
 
 private fun miniPieceUnicode(piece: ChessPiece): String = when (piece.role) {
