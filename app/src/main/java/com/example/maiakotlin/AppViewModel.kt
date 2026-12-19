@@ -23,7 +23,9 @@ import com.example.maiakotlin.engine.MaiaEngine
 import com.example.maiakotlin.engine.MaiaModelKind
 import com.example.maiakotlin.engine.MaiaModelStorage
 import com.example.maiakotlin.engine.MaiaPlaySettings
+import com.example.maiakotlin.rating.Glicko2
 import com.example.maiakotlin.rating.RatingPoint
+import com.example.maiakotlin.rating.RatingPool
 import com.example.maiakotlin.session.SessionRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -52,6 +54,9 @@ data class AppUiState(
     val board: BoardState = BoardState.initial(),
     val viewedPly: Int = 0,
     val selectedSquare: Square? = null,
+    val premoveFrom: Square? = null,
+    val premoveTo: Square? = null,
+    val takebacksUsed: Int = 0,
     val playerIsWhite: Boolean = true,
     val boardFlipped: Boolean = false,
     val gameActive: Boolean = false,
@@ -62,12 +67,17 @@ data class AppUiState(
     val blackTimeMillis: Long = TimePreset.Rapid10_0.initialMillis,
     val playerRating: Float = 1500f,
     val ratingDeviation: Float = 180f,
+    val bulletRating: Float = 1500f,
+    val blitzRating: Float = 1500f,
+    val rapidRating: Float = 1500f,
+    val bulletHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 350.0, timestampMs = 0L)),
+    val blitzHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 350.0, timestampMs = 0L)),
+    val rapidHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 350.0, timestampMs = 0L)),
     val recentGames: List<CompletedGameSummary> = emptyList(),
     val ratingHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 180.0, timestampMs = 0L)),
     val soundEnabled: Boolean = true,
     val showCoordinates: Boolean = true,
     val showLegalHints: Boolean = true,
-    // ONNX model import state
     val importedModel: ImportedModelInfo? = null,
     val isImportingModel: Boolean = false,
     val modelStatusMessage: String? = null
@@ -89,6 +99,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         startClockLoop()
         autoLoadExistingModel()
+    }
+
+    private fun poolFor(preset: TimePreset): RatingPool = when {
+        preset.initialMillis <= 0L -> RatingPool.Unlimited
+        preset.initialMillis < 180_000L -> RatingPool.Bullet
+        preset.initialMillis < 600_000L -> RatingPool.Blitz
+        else -> RatingPool.Rapid
     }
 
     private fun autoLoadExistingModel() {
@@ -166,7 +183,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadInitialState(): AppUiState {
-        val defaultRating = 1500f
+        val ctx = getApplication<Application>()
+        val bullet = Glicko2.loadRating(ctx, RatingPool.Bullet)
+        val blitz = Glicko2.loadRating(ctx, RatingPool.Blitz)
+        val rapid = Glicko2.loadRating(ctx, RatingPool.Rapid)
+        val bulletHist = Glicko2.loadHistory(ctx, RatingPool.Bullet)
+        val blitzHist = Glicko2.loadHistory(ctx, RatingPool.Blitz)
+        val rapidHist = Glicko2.loadHistory(ctx, RatingPool.Rapid)
+
         val defaultSide = PlayerSide.White
         val defaultTime = TimePreset.Rapid10_0
         val freshBoard = BoardState.initial()
@@ -189,10 +213,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             statusBanner = "Tap board to start",
             whiteTimeMillis = defaultTime.initialMillis,
             blackTimeMillis = defaultTime.initialMillis,
-            playerRating = defaultRating,
-            ratingDeviation = 180f,
+            playerRating = rapid.rating.toFloat(),
+            ratingDeviation = rapid.rd.toFloat(),
+            bulletRating = bullet.rating.toFloat(),
+            blitzRating = blitz.rating.toFloat(),
+            rapidRating = rapid.rating.toFloat(),
+            bulletHistory = bulletHist,
+            blitzHistory = blitzHist,
+            rapidHistory = rapidHist,
             recentGames = emptyList(),
-            ratingHistory = listOf(RatingPoint(rating = defaultRating.toDouble(), rd = 180.0, timestampMs = 0L))
+            ratingHistory = rapidHist
         )
     }
 
@@ -201,11 +231,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setRated(rated: Boolean) {
-        uiState = uiState.copy(rated = rated, ladderEnabled = rated)
+        val allowed = rated && uiState.timePreset.initialMillis > 0L
+        uiState = uiState.copy(rated = allowed, ladderEnabled = allowed)
     }
 
     fun setLadderEnabled(enabled: Boolean) {
-        uiState = uiState.copy(rated = enabled, ladderEnabled = enabled)
+        val allowed = enabled && uiState.timePreset.initialMillis > 0L
+        uiState = uiState.copy(rated = allowed, ladderEnabled = allowed)
     }
 
     fun setTargetElo(elo: Int) {
@@ -223,9 +255,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTimePreset(preset: TimePreset) {
+        val isUnlimited = preset.initialMillis <= 0L
+        val pool = poolFor(preset)
+        val poolRating = when (pool) {
+            RatingPool.Bullet -> uiState.bulletRating
+            RatingPool.Blitz -> uiState.blitzRating
+            RatingPool.Rapid -> uiState.rapidRating
+            RatingPool.Unlimited -> uiState.playerRating
+        }
+        val poolHistory = when (pool) {
+            RatingPool.Bullet -> uiState.bulletHistory
+            RatingPool.Blitz -> uiState.blitzHistory
+            RatingPool.Rapid -> uiState.rapidHistory
+            RatingPool.Unlimited -> uiState.ratingHistory
+        }
         uiState = uiState.copy(
             selectedTime = preset,
             timePreset = preset,
+            rated = if (isUnlimited) false else uiState.rated,
+            ladderEnabled = if (isUnlimited) false else uiState.ladderEnabled,
+            playerRating = poolRating,
+            ratingHistory = poolHistory,
             whiteTimeMillis = preset.initialMillis,
             blackTimeMillis = preset.initialMillis
         )
@@ -261,12 +311,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val fresh = BoardState.initial()
         val preset = uiState.timePreset
+        val isUnlimited = preset.initialMillis <= 0L
         val startsWithMaia = !side
 
         uiState = uiState.copy(
             board = fresh,
             viewedPly = 0,
             selectedSquare = null,
+            premoveFrom = null,
+            premoveTo = null,
+            takebacksUsed = 0,
+            rated = if (isUnlimited) false else uiState.rated,
+            ladderEnabled = if (isUnlimited) false else uiState.ladderEnabled,
             playerIsWhite = side,
             boardFlipped = !side,
             gameActive = true,
@@ -284,12 +340,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onSquareTapped(square: Square) {
-        if (!uiState.gameActive || uiState.gameResult != null || uiState.isMaiaThinking) return
+        if (!uiState.gameActive || uiState.gameResult != null) return
         if (uiState.viewedPly != uiState.board.ply) {
             uiState = uiState.copy(viewedPly = uiState.board.ply, selectedSquare = null)
             return
         }
-        if (uiState.board.whiteToMove != uiState.playerIsWhite) return
+
+        // Queue a premove while Maia is thinking
+        if (uiState.isMaiaThinking || uiState.board.whiteToMove != uiState.playerIsWhite) {
+            val from = uiState.selectedSquare
+            val piece = uiState.board.pieceAt(square)
+            if (from == null) {
+                if (piece != null && piece.isWhite == uiState.playerIsWhite) {
+                    uiState = uiState.copy(selectedSquare = square)
+                } else {
+                    uiState = uiState.copy(premoveFrom = null, premoveTo = null)
+                }
+            } else if (from == square) {
+                uiState = uiState.copy(selectedSquare = null, premoveFrom = null, premoveTo = null)
+            } else {
+                uiState = uiState.copy(
+                    selectedSquare = null,
+                    premoveFrom = from,
+                    premoveTo = square,
+                    statusBanner = "Premove queued: ${from.toAlgebraic()}→${square.toAlgebraic()}"
+                )
+            }
+            return
+        }
 
         val selected = uiState.selectedSquare
         val clickedPiece = uiState.board.pieceAt(square)
@@ -323,6 +401,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             board = moved,
             viewedPly = moved.ply,
             selectedSquare = null,
+            premoveFrom = null,
+            premoveTo = null,
             whiteTimeMillis = withIncrement.first,
             blackTimeMillis = withIncrement.second,
             statusBanner = "Maia is thinking..."
@@ -341,6 +421,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         triggerMaiaReply()
+    }
+
+    fun takebackMove() {
+        if (!uiState.gameActive || uiState.gameResult != null || uiState.isMaiaThinking) return
+        val hist = uiState.board.fenHistory
+        val stepsBack = if (hist.size >= 3) 2 else if (hist.size >= 2) 1 else return
+        val targetIdx = (hist.size - 1 - stepsBack).coerceAtLeast(0)
+        val targetFen = hist[targetIdx]
+        val reverted = BoardState.fromFen(targetFen).copy(
+            moveHistory = uiState.board.moveHistory.dropLast(stepsBack.coerceAtMost(uiState.board.moveHistory.size)),
+            fenHistory = hist.take(targetIdx + 1),
+            ply = targetIdx
+        )
+        uiState = uiState.copy(
+            board = reverted,
+            viewedPly = reverted.ply,
+            selectedSquare = null,
+            premoveFrom = null,
+            premoveTo = null,
+            takebacksUsed = uiState.takebacksUsed + 1,
+            statusBanner = "Takeback (${uiState.takebacksUsed + 1}) • -33% rating delta"
+        )
+        persistActiveGame()
     }
 
     private fun triggerMaiaReply() {
@@ -398,10 +501,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val maiaWasWhite = !uiState.playerIsWhite
             val withIncrement = applyClockIncrement(wasWhiteMove = maiaWasWhite)
 
+            val queuedFrom = uiState.premoveFrom
+            val queuedTo = uiState.premoveTo
+
             uiState = uiState.copy(
                 board = moved,
                 viewedPly = moved.ply,
                 selectedSquare = null,
+                premoveFrom = null,
+                premoveTo = null,
                 isMaiaThinking = false,
                 whiteTimeMillis = withIncrement.first,
                 blackTimeMillis = withIncrement.second,
@@ -411,14 +519,60 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
             val status = ChessRules.evaluateStatus(moved)
             if (status.isGameOver && status.resultString != null) {
-                val result = when (status.resultString) {
+                val res = when (status.resultString) {
                     "1-0" -> GameResult.WhiteWins
                     "0-1" -> GameResult.BlackWins
                     else -> GameResult.Draw
                 }
-                concludeGame(result, status.outcome?.name ?: "Game over")
+                concludeGame(res, status.outcome?.name ?: "Game over")
+                return@launch
+            }
+
+            // Execute queued premove if still legal
+            if (queuedFrom != null && queuedTo != null) {
+                val preMoveApplied = moved.tryApplyMove(queuedFrom, queuedTo, PieceRole.Queen)
+                if (preMoveApplied != null) {
+                    val incAfter = applyClockIncrement(wasWhiteMove = uiState.playerIsWhite)
+                    uiState = uiState.copy(
+                        board = preMoveApplied,
+                        viewedPly = preMoveApplied.ply,
+                        whiteTimeMillis = incAfter.first,
+                        blackTimeMillis = incAfter.second,
+                        statusBanner = "Maia is thinking..."
+                    )
+                    persistActiveGame()
+                    val afterPreStatus = ChessRules.evaluateStatus(preMoveApplied)
+                    if (afterPreStatus.isGameOver && afterPreStatus.resultString != null) {
+                        val res = when (afterPreStatus.resultString) {
+                            "1-0" -> GameResult.WhiteWins
+                            "0-1" -> GameResult.BlackWins
+                            else -> GameResult.Draw
+                        }
+                        concludeGame(res, afterPreStatus.outcome?.name ?: "Game over")
+                    } else {
+                        triggerMaiaReply()
+                    }
+                }
             }
         }
+    }
+
+    fun exportLatestPgn(): String {
+        val latest = uiState.recentGames.firstOrNull()
+        val moves = if (uiState.board.moveHistory.isNotEmpty()) {
+            uiState.board.moveHistory
+        } else if (latest != null && latest.pgn.isNotBlank()) {
+            latest.pgn.split(" ")
+        } else {
+            emptyList()
+        }
+        val white = if (uiState.playerIsWhite) "You" else "Maia (${uiState.targetElo})"
+        val black = if (uiState.playerIsWhite) "Maia (${uiState.targetElo})" else "You"
+        val res = uiState.gameResult?.pgnTag ?: latest?.resultLabel ?: "*"
+        val body = moves.chunked(2).mapIndexed { i, pair ->
+            "${i + 1}. ${pair.joinToString(" ")}"
+        }.joinToString(" ")
+        return "[Event \"Maia Kotlin Game\"]\n[White \"$white\"]\n[Black \"$black\"]\n[Result \"$res\"]\n\n$body $res".trim()
     }
 
     fun stepViewedPly(delta: Int) {
@@ -445,25 +599,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             GameResult.Draw -> 0.5
         }
 
-        val nextRating = if (uiState.rated || uiState.ladderEnabled) {
-            computeUpdatedElo(
-                currentRating = uiState.playerRating,
-                opponentRating = uiState.targetElo.toFloat(),
-                score = scoreForPlayer
-            )
-        } else {
-            uiState.playerRating
-        }
+        val pool = poolFor(uiState.timePreset)
+        val isRatedGame = (uiState.rated || uiState.ladderEnabled) && pool != RatingPool.Unlimited
+        var nextBullet = uiState.bulletRating
+        var nextBlitz = uiState.blitzRating
+        var nextRapid = uiState.rapidRating
+        var nextBulletHist = uiState.bulletHistory
+        var nextBlitzHist = uiState.blitzHistory
+        var nextRapidHist = uiState.rapidHistory
+        var nextRating = uiState.playerRating
+        var nextHistory = uiState.ratingHistory
 
-        val nextHistory = if (uiState.rated || uiState.ladderEnabled) {
-            uiState.ratingHistory + RatingPoint(
-                rating = nextRating.toDouble(),
-                rd = uiState.ratingDeviation.toDouble(),
-                gameIndex = uiState.ratingHistory.size,
-                timestampMs = System.currentTimeMillis()
+        if (isRatedGame) {
+            val (updated, hist) = Glicko2.recordGame(
+                context = getApplication<Application>(),
+                opponentRating = uiState.targetElo.toDouble(),
+                score = scoreForPlayer,
+                pool = pool,
+                takebacksUsed = uiState.takebacksUsed
             )
-        } else {
-            uiState.ratingHistory
+            nextRating = updated.rating.toFloat()
+            nextHistory = hist
+            when (pool) {
+                RatingPool.Bullet -> { nextBullet = nextRating; nextBulletHist = hist }
+                RatingPool.Blitz -> { nextBlitz = nextRating; nextBlitzHist = hist }
+                RatingPool.Rapid -> { nextRapid = nextRating; nextRapidHist = hist }
+                RatingPool.Unlimited -> Unit
+            }
         }
 
         val title = if (uiState.playerIsWhite) {
@@ -476,12 +638,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             id = "game_${System.currentTimeMillis()}",
             title = title,
             resultLabel = result.pgnTag,
-            dateLabel = reason,
+            dateLabel = if (uiState.takebacksUsed > 0) "$reason • ${uiState.takebacksUsed} tb" else reason,
             fen = uiState.board.toFen(),
             pgn = uiState.board.moveHistory.joinToString(" ")
         )
-
-        val updatedRecent = listOf(summary) + uiState.recentGames
 
         uiState = uiState.copy(
             gameActive = false,
@@ -489,7 +649,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             isMaiaThinking = false,
             statusBanner = "${result.pgnTag} • $reason",
             playerRating = nextRating,
-            recentGames = updatedRecent,
+            bulletRating = nextBullet,
+            blitzRating = nextBlitz,
+            rapidRating = nextRapid,
+            bulletHistory = nextBulletHist,
+            blitzHistory = nextBlitzHist,
+            rapidHistory = nextRapidHist,
+            recentGames = listOf(summary) + uiState.recentGames,
             ratingHistory = nextHistory
         )
     }
@@ -502,13 +668,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 elo = uiState.targetElo
             )
         }
-    }
-
-    private fun computeUpdatedElo(currentRating: Float, opponentRating: Float, score: Double): Float {
-        val expected = 1.0 / (1.0 + Math.pow(10.0, ((opponentRating - currentRating) / 400.0)))
-        val kFactor = 24.0
-        val updated = currentRating + (kFactor * (score - expected)).toFloat()
-        return updated.coerceIn(600f, 3000f)
     }
 
     private fun applyClockIncrement(wasWhiteMove: Boolean): Pair<Long, Long> {
@@ -566,10 +725,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetProgress() {
-        val freshHistory = listOf(RatingPoint(rating = 1500.0, rd = 180.0, timestampMs = 0L))
+        Glicko2.reset(getApplication<Application>())
+        val freshHistory = listOf(RatingPoint(rating = 1500.0, rd = 350.0, timestampMs = 0L))
         uiState = uiState.copy(
             playerRating = 1500f,
-            ratingDeviation = 180f,
+            ratingDeviation = 350f,
+            bulletRating = 1500f,
+            blitzRating = 1500f,
+            rapidRating = 1500f,
+            bulletHistory = freshHistory,
+            blitzHistory = freshHistory,
+            rapidHistory = freshHistory,
             recentGames = emptyList(),
             ratingHistory = freshHistory
         )
