@@ -32,6 +32,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+data class PendingPromotion(val from: Square, val to: Square)
 
 data class CompletedGameSummary(
     val id: String,
@@ -56,6 +61,7 @@ data class AppUiState(
     val selectedSquare: Square? = null,
     val premoveFrom: Square? = null,
     val premoveTo: Square? = null,
+    val pendingPromotion: PendingPromotion? = null,
     val takebacksUsed: Int = 0,
     val playerIsWhite: Boolean = true,
     val boardFlipped: Boolean = false,
@@ -389,6 +395,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val movingPiece = uiState.board.pieceAt(selected)
+        val isPromo = movingPiece?.role == PieceRole.Pawn &&
+            ((movingPiece.isWhite && square.rank == 7) || (!movingPiece.isWhite && square.rank == 0))
+        if (isPromo && ChessRules.findLegalMove(uiState.board, selected, square, PieceRole.Queen) != null) {
+            uiState = uiState.copy(
+                selectedSquare = null,
+                pendingPromotion = PendingPromotion(from = selected, to = square)
+            )
+            return
+        }
+
         val moved = uiState.board.tryApplyMove(selected, square, PieceRole.Queen)
         if (moved == null) {
             uiState = uiState.copy(selectedSquare = null)
@@ -555,6 +572,70 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+
+    fun selectPromotion(role: PieceRole) {
+        val pending = uiState.pendingPromotion ?: return
+        val moved = uiState.board.tryApplyMove(pending.from, pending.to, role) ?: run {
+            uiState = uiState.copy(pendingPromotion = null)
+            return
+        }
+        val withIncrement = applyClockIncrement(wasWhiteMove = uiState.playerIsWhite)
+        uiState = uiState.copy(
+            board = moved,
+            viewedPly = moved.ply,
+            selectedSquare = null,
+            pendingPromotion = null,
+            premoveFrom = null,
+            premoveTo = null,
+            whiteTimeMillis = withIncrement.first,
+            blackTimeMillis = withIncrement.second,
+            statusBanner = "Maia is thinking..."
+        )
+        persistActiveGame()
+        val status = ChessRules.evaluateStatus(moved)
+        if (status.isGameOver && status.resultString != null) {
+            val result = when (status.resultString) {
+                "1-0" -> GameResult.WhiteWins
+                "0-1" -> GameResult.BlackWins
+                else -> GameResult.Draw
+            }
+            concludeGame(result, status.outcome?.name ?: "Game over")
+            return
+        }
+        triggerMaiaReply()
+    }
+
+    fun dismissPromotion() {
+        uiState = uiState.copy(pendingPromotion = null, selectedSquare = null)
+    }
+
+    fun exportPgnHistoryZip(context: Context): File? {
+        return runCatching {
+            val outFile = File(context.cacheDir, "maia_pgn_history.zip")
+            ZipOutputStream(FileOutputStream(outFile)).use { zos ->
+                if (uiState.recentGames.isEmpty()) {
+                    val pgn = exportLatestPgn()
+                    zos.putNextEntry(ZipEntry("latest_game.pgn"))
+                    zos.write(pgn.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                } else {
+                    val bundle = StringBuilder()
+                    uiState.recentGames.forEachIndexed { idx, g ->
+                        val pgnText = "[Event \"Maia Kotlin Game\"]\n[Title \"${g.title}\"]\n[Result \"${g.resultLabel}\"]\n[Date \"${g.dateLabel}\"]\n\n${g.pgn} ${g.resultLabel}\n\n"
+                        zos.putNextEntry(ZipEntry("game_${idx + 1}_${g.id}.pgn"))
+                        zos.write(pgnText.toByteArray(Charsets.UTF_8))
+                        zos.closeEntry()
+                        bundle.append(pgnText)
+                    }
+                    zos.putNextEntry(ZipEntry("all_games.pgn"))
+                    zos.write(bundle.toString().toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+            }
+            outFile
+        }.getOrNull()
     }
 
     fun exportLatestPgn(): String {
