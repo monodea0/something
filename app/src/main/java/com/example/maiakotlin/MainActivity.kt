@@ -1,5 +1,6 @@
 package com.example.maiakotlin
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -60,6 +61,15 @@ class MainActivity : ComponentActivity() {
                                     onStartGame = {
                                         vm.startNewGame()
                                         inGame = true
+                                    },
+                                    onOpenAnalysis = {
+                                        val pgn = vm.exportLatestPgn()
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "Maia Kotlin PGN")
+                                            putExtra(Intent.EXTRA_TEXT, pgn)
+                                        }
+                                        startActivity(Intent.createChooser(share, "Share PGN"))
                                     }
                                 )
 
@@ -68,13 +78,13 @@ class MainActivity : ComponentActivity() {
                                     onDeleteGame = vm::deleteRecentGame
                                 )
 
-                                            NavTab.Settings -> SettingsScreen(
-                state = vm.uiState,
-                onLadderToggled = vm::setLadderEnabled,
-                onImportModel = vm::importModel,
-                onEloChanged = vm::setTargetElo,
-                onUnloadModel = vm::unloadModel
-            )
+                                NavTab.Settings -> SettingsScreen(
+                                    state = vm.uiState,
+                                    onLadderToggled = vm::setLadderEnabled,
+                                    onImportModel = vm::importModel,
+                                    onEloChanged = vm::setTargetElo,
+                                    onUnloadModel = vm::unloadModel
+                                )
                             }
 
                             FloatingNavBar(
