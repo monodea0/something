@@ -1,4 +1,3 @@
-// Path: app/src/main/java/com/example/maiakotlin/rating/Glicko2Manager.kt
 package com.example.maiakotlin.rating
 
 import android.content.Context
@@ -9,6 +8,13 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+
+enum class RatingPool(val key: String, val displayName: String) {
+    Bullet("bullet", "Bullet"),
+    Blitz("blitz", "Blitz"),
+    Rapid("rapid", "Rapid"),
+    Unlimited("unlimited", "Unlimited")
+}
 
 data class Glicko2Rating(
     val rating: Double = 1500.0,
@@ -139,13 +145,18 @@ object Glicko2 {
         opponentRating: Double,
         score: Double,
         opponentRd: Double = 60.0,
-        tau: Double = 0.5
+        tau: Double = 0.5,
+        pool: RatingPool = RatingPool.Rapid,
+        takebacksUsed: Int = 0
     ): Pair<Glicko2Rating, List<RatingPoint>> {
+        if (pool == RatingPool.Unlimited) {
+            return loadRating(context, pool) to loadHistory(context, pool)
+        }
         val prefs = prefs(context)
-        val current = loadRating(context)
-        val history = loadHistory(context).toMutableList()
+        val current = loadRating(context, pool)
+        val history = loadHistory(context, pool).toMutableList()
 
-        val updated = update(
+        val rawUpdated = update(
             player = current,
             matches = listOf(
                 Glicko2Match(
@@ -155,6 +166,13 @@ object Glicko2 {
                 )
             ),
             tau = tau
+        )
+
+        // Each takeback reduces rating delta (win or loss) by 33%
+        val multiplier = (1.0 - 0.33 * takebacksUsed.coerceAtLeast(0)).coerceAtLeast(0.0)
+        val scaledDelta = (rawUpdated.rating - current.rating) * multiplier
+        val updated = rawUpdated.copy(
+            rating = (current.rating + scaledDelta).coerceIn(100.0, 3500.0)
         )
 
         val nextIndex = (history.maxOfOrNull { it.gameIndex } ?: 0) + 1
@@ -171,22 +189,26 @@ object Glicko2 {
             )
         )
 
-        saveRating(prefs, updated)
-        saveHistory(prefs, history)
+        saveRating(prefs, updated, pool)
+        saveHistory(prefs, history, pool)
         return updated to history
     }
 
-    fun loadRating(context: Context): Glicko2Rating {
+    fun loadRating(context: Context, pool: RatingPool = RatingPool.Rapid): Glicko2Rating {
         val prefs = prefs(context)
-        val rating = prefs.getFloat(KEY_RATING, 1500f).toDouble()
-        val rd = prefs.getFloat(KEY_RD, 350f).toDouble()
-        val volatility = prefs.getFloat(KEY_VOLATILITY, 0.06f).toDouble()
+        val suffix = "_${pool.key}"
+        val rating = prefs.getFloat(KEY_RATING + suffix, prefs.getFloat(KEY_RATING, 1500f)).toDouble()
+        val rd = prefs.getFloat(KEY_RD + suffix, prefs.getFloat(KEY_RD, 350f)).toDouble()
+        val volatility = prefs.getFloat(KEY_VOLATILITY + suffix, prefs.getFloat(KEY_VOLATILITY, 0.06f)).toDouble()
         return Glicko2Rating(rating = rating, rd = rd, volatility = volatility)
     }
 
-    fun loadHistory(context: Context): List<RatingPoint> {
+    fun loadHistory(context: Context, pool: RatingPool = RatingPool.Rapid): List<RatingPoint> {
         val prefs = prefs(context)
-        val raw = prefs.getString(KEY_HISTORY, null).orEmpty()
+        val suffix = "_${pool.key}"
+        val raw = prefs.getString(KEY_HISTORY + suffix, null)
+            ?: if (pool == RatingPool.Rapid) prefs.getString(KEY_HISTORY, null) else null
+            ?: ""
         if (raw.isBlank()) {
             return listOf(RatingPoint(rating = 1500.0, rd = 350.0, volatility = 0.06, gameIndex = 0, label = "Start"))
         }
@@ -205,18 +227,21 @@ object Glicko2 {
         }
     }
 
-    fun reset(context: Context): Pair<Glicko2Rating, List<RatingPoint>> {
+    fun reset(context: Context, pool: RatingPool? = null): Pair<Glicko2Rating, List<RatingPoint>> {
         val prefs = prefs(context)
         val initial = Glicko2Rating()
         val history = listOf(RatingPoint(rating = initial.rating, rd = initial.rd, volatility = initial.volatility, gameIndex = 0, label = "Start"))
-        saveRating(prefs, initial)
-        saveHistory(prefs, history)
+        val pools = if (pool != null) listOf(pool) else listOf(RatingPool.Bullet, RatingPool.Blitz, RatingPool.Rapid)
+        pools.forEach { p ->
+            saveRating(prefs, initial, p)
+            saveHistory(prefs, history, p)
+        }
         return initial to history
     }
 
-    fun rating(context: Context): Double = loadRating(context).rating
+    fun rating(context: Context, pool: RatingPool = RatingPool.Rapid): Double = loadRating(context, pool).rating
 
-    fun ratingPoints(context: Context): List<RatingPoint> = loadHistory(context)
+    fun ratingPoints(context: Context, pool: RatingPool = RatingPool.Rapid): List<RatingPoint> = loadHistory(context, pool)
 
     fun expectedScore(playerRating: Double, opponentRating: Double): Double =
         1.0 / (1.0 + exp((opponentRating - playerRating) / 400.0))
@@ -226,21 +251,23 @@ object Glicko2 {
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private fun saveRating(prefs: SharedPreferences, rating: Glicko2Rating) {
+    private fun saveRating(prefs: SharedPreferences, rating: Glicko2Rating, pool: RatingPool) {
+        val suffix = "_${pool.key}"
         prefs.edit()
-            .putFloat(KEY_RATING, rating.rating.toFloat())
-            .putFloat(KEY_RD, rating.rd.toFloat())
-            .putFloat(KEY_VOLATILITY, rating.volatility.toFloat())
+            .putFloat(KEY_RATING + suffix, rating.rating.toFloat())
+            .putFloat(KEY_RD + suffix, rating.rd.toFloat())
+            .putFloat(KEY_VOLATILITY + suffix, rating.volatility.toFloat())
             .apply()
     }
 
-    private fun saveHistory(prefs: SharedPreferences, history: List<RatingPoint>) {
+    private fun saveHistory(prefs: SharedPreferences, history: List<RatingPoint>, pool: RatingPool) {
+        val suffix = "_${pool.key}"
         val trimmed = history.takeLast(200)
         val serialized = trimmed.joinToString(";") { point ->
             val cleanLabel = point.label.replace(";", ",").replace("|", "/")
             "${point.rating}|${point.rd}|${point.volatility}|${point.gameIndex}|$cleanLabel|${point.timestampMs}"
         }
-        prefs.edit().putString(KEY_HISTORY, serialized).apply()
+        prefs.edit().putString(KEY_HISTORY + suffix, serialized).apply()
     }
 }
 
