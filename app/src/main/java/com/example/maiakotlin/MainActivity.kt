@@ -11,6 +11,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.maiakotlin.ui.components.FloatingNavBar
 import com.example.maiakotlin.ui.components.NavTab
@@ -48,6 +49,8 @@ class MainActivity : ComponentActivity() {
                                 onFlipBoard = vm::flipBoard,
                                 onRematch = vm::startNewGame,
                                 onTakeback = vm::takebackMove,
+                                onSelectPromotion = vm::selectPromotion,
+                                onDismissPromotion = vm::dismissPromotion,
                                 onNavigateHome = {
                                     vm.saveAndLeaveToHome()
                                     inGame = false
