@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
+import com.example.maiakotlin.rating.RatingPool
 import com.example.maiakotlin.ui.components.RatingGraph
 import com.example.maiakotlin.ui.theme.*
 import java.io.File
@@ -47,6 +48,7 @@ fun ProfileScreen(
         File(context.filesDir, "dea_avatar.jpg")
     }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var selectedPool by remember { mutableStateOf(RatingPool.Rapid) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -73,8 +75,20 @@ fun ProfileScreen(
         }
     }
 
-    val peakRating = state.ratingHistory.maxOfOrNull { it.rating }?.roundToInt()
-        ?: state.playerRating.roundToInt()
+    val activeRating = when (selectedPool) {
+        RatingPool.Bullet -> state.bulletRating.roundToInt()
+        RatingPool.Blitz -> state.blitzRating.roundToInt()
+        RatingPool.Rapid -> state.rapidRating.roundToInt()
+        RatingPool.Unlimited -> state.playerRating.roundToInt()
+    }
+    val activeHistory = when (selectedPool) {
+        RatingPool.Bullet -> state.bulletHistory
+        RatingPool.Blitz -> state.blitzHistory
+        RatingPool.Rapid -> state.rapidHistory
+        RatingPool.Unlimited -> state.ratingHistory
+    }
+
+    val peakRating = activeHistory.maxOfOrNull { it.rating }?.roundToInt() ?: activeRating
 
     val wins = state.recentGames.count { game ->
         (game.title.startsWith("You") && game.resultLabel == "1-0") ||
@@ -107,7 +121,6 @@ fun ProfileScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // Profile Header with working in-app gallery picker
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -172,7 +185,7 @@ fun ProfileScreen(
                         letterSpacing = (-0.5).sp
                     )
                     Text(
-                        text = "Glicko-2 • ${state.playerRating.roundToInt()} Elo",
+                        text = "${selectedPool.displayName} • $activeRating Elo",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         color = ActiveAmber
@@ -181,7 +194,51 @@ fun ProfileScreen(
             }
         }
 
-        // Quick W / D / L / Total Stats Row
+        // Pool selector chips (Bullet / Blitz / Rapid)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                listOf(RatingPool.Bullet, RatingPool.Blitz, RatingPool.Rapid).forEach { pool ->
+                    val selected = selectedPool == pool
+                    val poolElo = when (pool) {
+                        RatingPool.Bullet -> state.bulletRating.roundToInt()
+                        RatingPool.Blitz -> state.blitzRating.roundToInt()
+                        RatingPool.Rapid -> state.rapidRating.roundToInt()
+                        RatingPool.Unlimited -> 1500
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) ActiveAmberBg else PillSurface)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) ActiveAmber else PillBorder,
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable { selectedPool = pool }
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = pool.displayName,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) ActiveAmber else TextMuted
+                        )
+                        Text(
+                            text = "$poolElo",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) ActiveAmber else TextPrimary
+                        )
+                    }
+                }
+            }
+        }
+
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -194,7 +251,6 @@ fun ProfileScreen(
             }
         }
 
-        // Rating Graph Card (glassmorphic)
         item {
             Column(
                 modifier = Modifier
@@ -211,7 +267,7 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "RATING HISTORY",
+                        text = "${selectedPool.displayName.uppercase()} RATING HISTORY",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = TextMuted,
@@ -224,7 +280,7 @@ fun ProfileScreen(
                         color = ActiveAmber
                     )
                 }
-                RatingGraph(points = state.ratingHistory)
+                RatingGraph(points = activeHistory)
             }
         }
 
