@@ -35,6 +35,7 @@ fun GameScreen(
     onOfferDraw: () -> Unit,
     onFlipBoard: () -> Unit,
     onRematch: () -> Unit,
+    onTakeback: () -> Unit = {},
     onNavigateHome: () -> Unit
 ) {
     val displayedBoard = if (state.viewedPly == state.board.ply) {
@@ -140,6 +141,9 @@ fun GameScreen(
                 }
                 IconButton(onClick = { onStepPly(1) }, enabled = state.viewedPly < state.board.ply) {
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next")
+                }
+                IconButton(onClick = onTakeback, enabled = state.gameActive && state.gameResult == null && !state.isMaiaThinking) {
+                    Icon(Icons.Default.Undo, contentDescription = "Takeback")
                 }
                 Button(onClick = onRematch) {
                     Text(if (state.gameResult != null) "Rematch" else "Reset")
