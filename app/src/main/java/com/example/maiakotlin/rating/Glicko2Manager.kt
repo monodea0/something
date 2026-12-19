@@ -206,8 +206,8 @@ object Glicko2 {
     fun loadHistory(context: Context, pool: RatingPool = RatingPool.Rapid): List<RatingPoint> {
         val prefs = prefs(context)
         val suffix = "_${pool.key}"
-        val raw = prefs.getString(KEY_HISTORY + suffix, null)
-            ?: if (pool == RatingPool.Rapid) prefs.getString(KEY_HISTORY, null) else null
+        val raw: String = prefs.getString(KEY_HISTORY + suffix, null)
+            ?: (if (pool == RatingPool.Rapid) prefs.getString(KEY_HISTORY, null) else null)
             ?: ""
         if (raw.isBlank()) {
             return listOf(RatingPoint(rating = 1500.0, rd = 350.0, volatility = 0.06, gameIndex = 0, label = "Start"))
