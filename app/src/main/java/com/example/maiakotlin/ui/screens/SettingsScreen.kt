@@ -1,30 +1,32 @@
 package com.example.maiakotlin.ui.screens
 
+import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.maiakotlin.AppViewModel
 import com.example.maiakotlin.AppUiState
 import com.example.maiakotlin.R
 import com.example.maiakotlin.engine.MaiaModelKind
@@ -37,10 +39,30 @@ fun SettingsScreen(
     onImportModel: (Uri, String, MaiaModelKind?) -> Unit,
     onEloChanged: (Int) -> Unit,
     onUnloadModel: () -> Unit,
-    onExportPgnZip: () -> Unit = {}
+    onExportPgnZip: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val vm: AppViewModel = viewModel()
     var selectedKind by remember { mutableStateOf<MaiaModelKind?>(null) }
+
+    val exportZipAction = onExportPgnZip ?: {
+        val zipFile = vm.exportPgnHistoryZip(context)
+        if (zipFile == null || !zipFile.exists()) {
+            Toast.makeText(context, "No PGNs to export", Toast.LENGTH_SHORT).show()
+        } else {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                zipFile
+            )
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(share, "Share PGN History ZIP"))
+        }
+    }
 
     val modelPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -105,62 +127,29 @@ fun SettingsScreen(
             }
         }
 
-        // PGN History ZIP Export card with custom amber pawn badge
+        // Simple PGN History ZIP Export button with pawn icon
         item {
-            Row(
+            Button(
+                onClick = exportZipAction,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(ActiveAmberBg)
-                    .border(1.dp, ActiveAmber, RoundedCornerShape(18.dp))
-                    .clickable { onExportPgnZip() }
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    .height(54.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ActiveAmberBg,
+                    contentColor = ActiveAmber
+                )
             ) {
-                Box(
+                Image(
+                    painter = painterResource(id = R.drawable.ic_maia_pawn),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ObsidianBg)
-                        .border(1.dp, ActiveAmber, RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_maia_pawn),
-                        contentDescription = "Export PGN ZIP icon",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Archive,
-                        contentDescription = null,
-                        tint = ActiveAmber,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(2.dp)
-                            .size(15.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(ObsidianBg.copy(alpha = 0.9f))
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Export PGN History (.zip)",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ActiveAmber
-                    )
-                    Text(
-                        text = "Bundle all games + all_games.pgn and share",
-                        fontSize = 12.sp,
-                        color = TextMuted
-                    )
-                }
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                )
+                Spacer(Modifier.width(10.dp))
+                Text("Export PGN History (.zip)", fontWeight = FontWeight.Bold)
             }
         }
 
