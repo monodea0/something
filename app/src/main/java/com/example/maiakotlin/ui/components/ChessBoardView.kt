@@ -2,7 +2,6 @@ package com.example.maiakotlin.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -12,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -33,27 +33,25 @@ fun ChessBoardView(
 ) {
     val context = LocalContext.current
 
-    // Load saved theme from SharedPreferences on first render
     LaunchedEffect(Unit) {
         BoardThemePrefs.init(context)
     }
 
-    // Reading currentTheme makes Compose recompose live whenever Settings updates it
     val theme = BoardThemePrefs.currentTheme
+    val pieceRevision = BoardThemePrefs.pieceRevision
     val lightSquare = theme.lightTileColor
     val darkSquare = theme.darkTileColor
     val highlight = Color(0xAA64B5F6)
 
-    // Preload custom piece bitmaps once per pieceSetName change (fast, no decode per frame)
-    val customBitmaps = remember(theme.pieceSetName) {
+    val customBitmaps = remember(theme.pieceSetName, pieceRevision) {
         if (theme.pieceSetName != "custom") {
-            emptyMap()
+            emptyMap<ChessPiece, ImageBitmap>()
         } else {
-            val map = mutableMapOf<ChessPiece, androidx.compose.ui.graphics.ImageBitmap>()
+            val map = mutableMapOf<ChessPiece, ImageBitmap>()
             for (isWhite in listOf(true, false)) {
                 for (role in PieceRole.entries) {
                     val piece = ChessPiece(isWhite, role)
-                    BoardThemePrefs.customPieceBitmap(context, piece)?.let { bmp ->
+                    BoardThemePrefs.customPieceBitmap(context, piece, sizePx = 256)?.let { bmp ->
                         map[piece] = bmp
                     }
                 }
@@ -64,8 +62,8 @@ fun ChessBoardView(
 
     Column(
         modifier = modifier
+            .fillMaxWidth()
             .aspectRatio(1f)
-            .border(1.dp, Color.DarkGray)
     ) {
         for (row in 0..7) {
             val rank = if (flipped) row else 7 - row
@@ -100,12 +98,12 @@ fun ChessBoardView(
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(4.dp)
+                                        .padding(0.dp)
                                 )
                             } else {
                                 Text(
                                     text = pieceUnicode(piece),
-                                    fontSize = 28.sp,
+                                    fontSize = 36.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (piece.isWhite) Color.White else Color(0xFF1A1A1A)
                                 )
