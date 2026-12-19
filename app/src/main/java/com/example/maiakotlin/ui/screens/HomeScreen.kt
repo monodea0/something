@@ -1,6 +1,5 @@
 package com.example.maiakotlin.ui.screens
 
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -25,7 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -34,7 +32,6 @@ import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
 import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
-import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
@@ -52,6 +49,7 @@ fun HomeScreen(
         BoardThemePrefs.init(context)
     }
     val boardTheme = BoardThemePrefs.currentTheme
+    val pieceRevision = BoardThemePrefs.pieceRevision
 
     val quickPresets = listOf(
         TimePreset.Bullet1_0,
@@ -95,7 +93,6 @@ fun HomeScreen(
             .padding(top = 24.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // Header + Clickable Rated / Unrated pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -141,7 +138,6 @@ fun HomeScreen(
             }
         }
 
-        // Expanding slider when switched to Unrated
         AnimatedVisibility(
             visible = !state.ladderEnabled,
             enter = expandVertically() + fadeIn(),
@@ -181,7 +177,6 @@ fun HomeScreen(
             }
         }
 
-        // Side Selector Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -230,7 +225,6 @@ fun HomeScreen(
             }
         }
 
-        // Split Row: Vertical Glassmorphic Time Controls + Mini Board & Analysis Button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -287,7 +281,6 @@ fun HomeScreen(
                 }
             }
 
-            // Right side: Clean Mini Board (no play button overlay) + Analysis button below
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -331,7 +324,8 @@ fun HomeScreen(
                         flipped = state.sideChoice == PlayerSide.Black,
                         lightSquare = boardTheme.lightTileColor,
                         darkSquare = boardTheme.darkTileColor,
-                        pieceSetName = boardTheme.pieceSetName
+                        pieceSetName = boardTheme.pieceSetName,
+                        pieceRevision = pieceRevision
                     )
                 }
 
@@ -343,7 +337,6 @@ fun HomeScreen(
                     )
                 }
 
-                // Placeholder Analysis button filling the space under the mini board
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -375,7 +368,6 @@ fun HomeScreen(
             }
         }
 
-        // Game History Section
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 text = "GAME HISTORY",
@@ -454,11 +446,25 @@ private fun MiniBoardPreview(
     flipped: Boolean,
     lightSquare: Color,
     darkSquare: Color,
-    pieceSetName: String
+    pieceSetName: String,
+    pieceRevision: Int
 ) {
     val context = LocalContext.current
-    val customBitmaps = remember(pieceSetName) {
-        if (pieceSetName == "custom") loadCustomPieceBitmaps(context.filesDir) else emptyMap()
+    val customBitmaps = remember(pieceSetName, pieceRevision) {
+        if (pieceSetName != "custom") {
+            emptyMap<ChessPiece, ImageBitmap>()
+        } else {
+            val map = mutableMapOf<ChessPiece, ImageBitmap>()
+            for (isWhite in listOf(true, false)) {
+                for (role in PieceRole.entries) {
+                    val piece = ChessPiece(isWhite, role)
+                    BoardThemePrefs.customPieceBitmap(context, piece, sizePx = 128)?.let { bmp ->
+                        map[piece] = bmp
+                    }
+                }
+            }
+            map
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -479,21 +485,20 @@ private fun MiniBoardPreview(
                         contentAlignment = Alignment.Center
                     ) {
                         if (piece != null) {
-                            val code = pieceCode(piece)
-                            val customBitmap = customBitmaps[code]
+                            val customBitmap = customBitmaps[piece]
                             if (customBitmap != null) {
                                 Image(
                                     bitmap = customBitmap,
-                                    contentDescription = code,
+                                    contentDescription = "${if (piece.isWhite) "White" else "Black"} ${piece.role.name}",
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(2.dp)
+                                        .padding(1.dp)
                                 )
                             } else {
                                 Text(
                                     text = miniPieceUnicode(piece),
-                                    fontSize = 14.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (piece.isWhite) Color(0xFFFFFDF9) else Color(0xFF14110E)
                                 )
@@ -504,40 +509,6 @@ private fun MiniBoardPreview(
             }
         }
     }
-}
-
-private fun pieceCode(piece: ChessPiece): String {
-    val side = if (piece.isWhite) "w" else "b"
-    val role = when (piece.role) {
-        PieceRole.King -> "k"
-        PieceRole.Queen -> "q"
-        PieceRole.Rook -> "r"
-        PieceRole.Bishop -> "b"
-        PieceRole.Knight -> "n"
-        PieceRole.Pawn -> "p"
-    }
-    return "$side$role"
-}
-
-private fun loadCustomPieceBitmaps(filesDir: File): Map<String, ImageBitmap> {
-    val dir = File(filesDir, "piece_sets/custom")
-    if (!dir.exists() || !dir.isDirectory) return emptyMap()
-    val codes = listOf("wk", "wq", "wr", "wb", "wn", "wp", "bk", "bq", "br", "bb", "bn", "bp")
-    val extensions = listOf("png", "webp", "jpg")
-    val result = mutableMapOf<String, ImageBitmap>()
-    for (code in codes) {
-        for (ext in extensions) {
-            val file = File(dir, "$code.$ext")
-            if (file.exists()) {
-                val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
-                if (bmp != null) {
-                    result[code] = bmp.asImageBitmap()
-                    break
-                }
-            }
-        }
-    }
-    return result
 }
 
 private fun miniPieceUnicode(piece: ChessPiece): String = when (piece.role) {
