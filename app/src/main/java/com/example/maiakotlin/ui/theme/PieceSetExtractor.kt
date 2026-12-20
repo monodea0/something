@@ -232,22 +232,12 @@ object PieceSetExtractor {
         return runCatching {
             FileInputStream(file).use { input ->
                 val svg = SVG.getFromInputStream(input)
+                svg.setDocumentWidth(sizePx.toFloat())
+                svg.setDocumentHeight(sizePx.toFloat())
+
                 val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bitmap)
-
-                val viewBox = svg.documentViewBox
-                if (viewBox != null && viewBox.width() > 0f && viewBox.height() > 0f) {
-                    val scale = minOf(sizePx / viewBox.width(), sizePx / viewBox.height())
-                    val dx = (sizePx - viewBox.width() * scale) * 0.5f - viewBox.left * scale
-                    val dy = (sizePx - viewBox.height() * scale) * 0.5f - viewBox.top * scale
-                    canvas.translate(dx, dy)
-                    canvas.scale(scale, scale)
-                    svg.renderToCanvas(canvas)
-                } else {
-                    svg.setDocumentWidth(sizePx.toFloat())
-                    svg.setDocumentHeight(sizePx.toFloat())
-                    svg.renderToCanvas(canvas)
-                }
+                svg.renderToCanvas(canvas)
                 bitmap
             }
         }.getOrElse { err ->
