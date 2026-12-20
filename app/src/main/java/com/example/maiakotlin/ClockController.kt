@@ -2,8 +2,15 @@
 package com.example.maiakotlin
 
 import android.os.SystemClock
+import java.util.Locale
 
-enum class ClockSide { WHITE, BLACK }
+enum class ClockSide {
+    WHITE,
+    BLACK;
+
+    val opposite: ClockSide
+        get() = if (this == WHITE) BLACK else WHITE
+}
 
 data class TimeControlSpec(
     val label: String,
@@ -33,14 +40,35 @@ data class ClockState(
     val flaggedSide: ClockSide? = null,
     private val lastTickRealtimeMs: Long? = null
 ) {
+    fun remainingFor(side: ClockSide): Long? = when (side) {
+        ClockSide.WHITE -> whiteRemainingMs
+        ClockSide.BLACK -> blackRemainingMs
+    }
+
+    fun isActive(side: ClockSide): Boolean = isRunning && flaggedSide == null && activeSide == side
+
+    fun isFlagged(side: ClockSide): Boolean = flaggedSide == side
+
+    fun formattedFor(side: ClockSide): String = formatClockMillis(remainingFor(side))
+
     fun start(nowMs: Long = SystemClock.elapsedRealtime()): ClockState {
         if (spec.isUnlimited || flaggedSide != null) return this
-        return copy(isRunning = true, lastTickRealtimeMs = nowMs)
+        return copy(isRunning = true, lastTickRealtimeMs = lastTickRealtimeMs ?: nowMs)
     }
 
     fun pause(nowMs: Long = SystemClock.elapsedRealtime()): ClockState {
         val ticked = tick(nowMs)
         return ticked.copy(isRunning = false, lastTickRealtimeMs = null)
+    }
+
+    fun resumeOnSide(side: ClockSide, nowMs: Long = SystemClock.elapsedRealtime()): ClockState {
+        if (spec.isUnlimited || flaggedSide != null) return this
+        val ticked = if (isRunning) tick(nowMs) else this
+        return ticked.copy(
+            activeSide = side,
+            isRunning = true,
+            lastTickRealtimeMs = nowMs
+        )
     }
 
     fun tick(nowMs: Long = SystemClock.elapsedRealtime()): ClockState {
@@ -73,7 +101,7 @@ data class ClockState(
 
     fun onMoveCommitted(movedSide: ClockSide, nowMs: Long = SystemClock.elapsedRealtime()): ClockState {
         if (spec.isUnlimited || flaggedSide != null) return this
-        val ticked = tick(nowMs)
+        val ticked = if (isRunning && activeSide == movedSide) tick(nowMs) else copy(lastTickRealtimeMs = nowMs)
         if (ticked.flaggedSide != null) return ticked
 
         val inc = spec.incrementMillis
@@ -87,7 +115,7 @@ data class ClockState(
         } else {
             ticked.blackRemainingMs
         }
-        val nextTurn = if (movedSide == ClockSide.WHITE) ClockSide.BLACK else ClockSide.WHITE
+        val nextTurn = movedSide.opposite
 
         return ticked.copy(
             whiteRemainingMs = nextWhite,
@@ -97,6 +125,9 @@ data class ClockState(
             lastTickRealtimeMs = nowMs
         )
     }
+
+    fun reset(nowMs: Long = SystemClock.elapsedRealtime()): ClockState =
+        fromSpec(spec).let { if (isRunning) it.start(nowMs) else it }
 
     companion object {
         fun fromSpec(spec: TimeControlSpec): ClockState = ClockState(
@@ -108,5 +139,19 @@ data class ClockState(
             flaggedSide = null,
             lastTickRealtimeMs = null
         )
+
+        fun formatClockMillis(ms: Long?): String {
+            if (ms == null) return "∞"
+            val clamped = ms.coerceAtLeast(0L)
+            val totalSeconds = clamped / 1000L
+            val minutes = totalSeconds / 60L
+            val seconds = totalSeconds % 60L
+            return if (clamped < 10_000L) {
+                val tenths = (clamped % 1000L) / 100L
+                String.format(Locale.US, "%d:%02d.%d", minutes, seconds, tenths)
+            } else {
+                String.format(Locale.US, "%d:%02d", minutes, seconds)
+            }
+        }
     }
 }
