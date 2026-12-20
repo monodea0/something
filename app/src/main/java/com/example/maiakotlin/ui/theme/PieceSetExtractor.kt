@@ -24,11 +24,6 @@ data class PieceExtractionResult(
     val message: String
 )
 
-/**
- * Standalone extractor & decoder for chess piece packs (.zip, .svg, .png, .webp, .jpg).
- * Detects ZIP archives by content (PK header) as well as filename so SAF URIs without
- * a .zip suffix still unpack properly, and logs AndroidSVG failures instead of hiding them.
- */
 object PieceSetExtractor {
     private const val TAG = "PieceSetExtractor"
     private const val MAX_ENTRY_BYTES = 8L * 1024L * 1024L
@@ -232,12 +227,29 @@ object PieceSetExtractor {
         return runCatching {
             FileInputStream(file).use { input ->
                 val svg = SVG.getFromInputStream(input)
-                svg.setDocumentWidth(sizePx.toFloat())
-                svg.setDocumentHeight(sizePx.toFloat())
-
                 val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bitmap)
-                svg.renderToCanvas(canvas)
+
+                val viewBox = svg.documentViewBox
+                if (viewBox != null && viewBox.width() > 0f && viewBox.height() > 0f) {
+                    // Render at the SVG's own viewBox size first, then fit into sizePx x sizePx
+                    // so AndroidSVG doesn't clip before our canvas scale/translate.
+                    svg.setDocumentWidth(viewBox.width())
+                    svg.setDocumentHeight(viewBox.height())
+
+                    val scale = minOf(sizePx / viewBox.width(), sizePx / viewBox.height())
+                    val dx = (sizePx - viewBox.width() * scale) * 0.5f - viewBox.left * scale
+                    val dy = (sizePx - viewBox.height() * scale) * 0.5f - viewBox.top * scale
+                    canvas.save()
+                    canvas.translate(dx, dy)
+                    canvas.scale(scale, scale)
+                    svg.renderToCanvas(canvas)
+                    canvas.restore()
+                } else {
+                    svg.setDocumentWidth(sizePx.toFloat())
+                    svg.setDocumentHeight(sizePx.toFloat())
+                    svg.renderToCanvas(canvas)
+                }
                 bitmap
             }
         }.getOrElse { err ->
