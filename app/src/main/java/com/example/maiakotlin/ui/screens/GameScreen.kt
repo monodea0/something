@@ -1,5 +1,6 @@
 package com.example.maiakotlin.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +18,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -124,13 +126,15 @@ fun GameScreen(
                 .fillMaxWidth()
                 .aspectRatio(1f)
         ) {
-            MiniBoardPreview(
+            GameBoardGrid(
                 board = state.board,
+                selectedSquare = state.selectedSquare,
                 flipped = flipped,
                 lightSquare = boardTheme.lightTileColor,
                 darkSquare = boardTheme.darkTileColor,
                 pieceSetName = boardTheme.pieceSetName,
-                pieceRevision = pieceRevision
+                pieceRevision = pieceRevision,
+                onSquareTap = onSquareTap
             )
         }
 
@@ -181,6 +185,84 @@ fun GameScreen(
             confirmButton = {}
         )
     }
+}
+
+@Composable
+private fun GameBoardGrid(
+    board: BoardState,
+    selectedSquare: Square?,
+    flipped: Boolean,
+    lightSquare: Color,
+    darkSquare: Color,
+    pieceSetName: String,
+    pieceRevision: Int,
+    onSquareTap: (Square) -> Unit
+) {
+    val context = LocalContext.current
+    val customBitmaps = remember(pieceSetName, pieceRevision) {
+        BoardThemePrefs.loadAllCustomPieceBitmaps(context, sizePx = 128)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        for (row in 0..7) {
+            val rank = if (flipped) row else 7 - row
+            Row(modifier = Modifier.weight(1f)) {
+                for (col in 0..7) {
+                    val file = if (flipped) 7 - col else col
+                    val sq = Square(file, rank)
+                    val isLight = (file + rank) % 2 == 1
+                    val isSelected = selectedSquare == sq
+                    val piece = board.pieceAt(sq)
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(if (isLight) lightSquare else darkSquare)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(2.dp, ActiveAmber, RoundedCornerShape(0.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { onSquareTap(sq) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (piece != null) {
+                            val customBitmap = customBitmaps[piece]
+                            if (customBitmap != null) {
+                                Image(
+                                    bitmap = customBitmap,
+                                    contentDescription = "${if (piece.isWhite) "White" else "Black"} ${piece.role.name}",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(2.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = gamePieceUnicode(piece),
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (piece.isWhite) Color(0xFFFFFDF9) else Color(0xFF14110E)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun gamePieceUnicode(piece: ChessPiece): String = when (piece.role) {
+    PieceRole.King -> if (piece.isWhite) "♔" else "♚"
+    PieceRole.Queen -> if (piece.isWhite) "♕" else "♛"
+    PieceRole.Rook -> if (piece.isWhite) "♖" else "♜"
+    PieceRole.Bishop -> if (piece.isWhite) "♗" else "♝"
+    PieceRole.Knight -> if (piece.isWhite) "♘" else "♞"
+    PieceRole.Pawn -> if (piece.isWhite) "♙" else "♟"
 }
 
 @Composable
