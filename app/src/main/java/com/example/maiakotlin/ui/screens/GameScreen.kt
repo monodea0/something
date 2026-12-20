@@ -18,7 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,7 +26,6 @@ import com.example.maiakotlin.AppUiState
 import com.example.maiakotlin.UserPrefs
 import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -54,7 +52,7 @@ fun GameScreen(
     val boardTheme = BoardThemePrefs.currentTheme
     val pieceRevision = BoardThemePrefs.pieceRevision
 
-    val humanIsWhite = state.playerSide == PlayerSide.White
+    val humanIsWhite = state.sideChoice == PlayerSide.White
     val flipped = state.boardFlipped || !humanIsWhite
 
     val topIsWhite = flipped
@@ -65,9 +63,6 @@ fun GameScreen(
 
     val topRating = if (topIsWhite == humanIsWhite) state.playerRating.roundToInt() else state.targetElo
     val bottomRating = if (bottomIsWhite == humanIsWhite) state.playerRating.roundToInt() else state.targetElo
-
-    val topClockMs = if (topIsWhite) state.whiteTimeMs else state.blackTimeMs
-    val bottomClockMs = if (bottomIsWhite) state.whiteTimeMs else state.blackTimeMs
 
     val topActive = state.board.isWhiteTurn == topIsWhite
     val bottomActive = state.board.isWhiteTurn == bottomIsWhite
@@ -82,7 +77,6 @@ fun GameScreen(
             .background(ObsidianBg)
             .statusBarsPadding()
     ) {
-        // Top bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -117,80 +111,39 @@ fun GameScreen(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // Top player + floating clock (no card/box wrapper)
         FloatingPlayerClockRow(
             name = topName,
             rating = topRating,
             materialDiff = topMaterialText,
-            timeMs = topClockMs,
+            timeLabel = null,
             isActive = topActive
         )
 
-        // Edge-to-edge board (zero outer horizontal padding)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
         ) {
-            BoardCanvas(
+            MiniBoardPreview(
                 board = state.board,
-                selectedSquare = state.selectedSquare,
-                legalTargets = state.legalTargets,
-                lastMove = state.lastMove,
                 flipped = flipped,
                 lightSquare = boardTheme.lightTileColor,
                 darkSquare = boardTheme.darkTileColor,
                 pieceSetName = boardTheme.pieceSetName,
-                pieceRevision = pieceRevision,
-                onSquareTap = onSquareTap
+                pieceRevision = pieceRevision
             )
         }
 
-        // Bottom player + floating clock (no card/box wrapper)
         FloatingPlayerClockRow(
             name = bottomName,
             rating = bottomRating,
             materialDiff = bottomMaterialText,
-            timeMs = bottomClockMs,
+            timeLabel = null,
             isActive = bottomActive
         )
 
-        if (state.statusMessage.isNotBlank()) {
-            Text(
-                text = state.statusMessage,
-                fontSize = 13.sp,
-                color = TextMuted,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = 6.dp)
-            )
-        }
-
-        if (state.isGameOver) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ActiveAmberBg)
-                        .border(1.dp, ActiveAmber, RoundedCornerShape(14.dp))
-                        .clickable { onRematch() }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Rematch", color = ActiveAmber, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
         Spacer(modifier = Modifier.weight(1f))
 
-        // Bottom navigation / undo bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -235,7 +188,7 @@ private fun FloatingPlayerClockRow(
     name: String,
     rating: Int,
     materialDiff: String?,
-    timeMs: Long?,
+    timeLabel: String?,
     isActive: Boolean
 ) {
     Row(
@@ -270,22 +223,15 @@ private fun FloatingPlayerClockRow(
             }
         }
 
-        if (timeMs != null) {
+        if (timeLabel != null) {
             Text(
-                text = formatClock(timeMs),
+                text = timeLabel,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (isActive) ActiveAmber else TextPrimary
             )
         }
     }
-}
-
-private fun formatClock(ms: Long): String {
-    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
-    val mins = totalSeconds / 60L
-    val secs = totalSeconds % 60L
-    return "%d:%02d".format(mins, secs)
 }
 
 private data class MaterialSummary(
