@@ -1,30 +1,30 @@
 package com.example.maiakotlin
 
 import android.content.Context
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 
 object UserPrefs {
     private const val PREFS_NAME = "maia_user_prefs"
     private const val KEY_USERNAME = "username"
 
     private var appContext: Context? = null
+    private val _username = mutableStateOf("Dea")
 
-    var username by mutableStateOf("Dea")
-        private set
+    val usernameState: State<String> get() = _username
+    val username: String get() = _username.value
 
     fun init(context: Context) {
         if (appContext == null) {
             appContext = context.applicationContext
             val prefs = appContext!!.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            username = prefs.getString(KEY_USERNAME, "Dea")?.trim().orEmpty().ifEmpty { "Dea" }
+            _username.value = prefs.getString(KEY_USERNAME, "Dea")?.trim().orEmpty().ifEmpty { "Dea" }
         }
     }
 
-    fun setUsername(name: String) {
+    fun updateUsername(name: String) {
         val cleaned = name.trim().ifEmpty { "Dea" }
-        username = cleaned
+        _username.value = cleaned
         appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             ?.edit()
             ?.putString(KEY_USERNAME, cleaned)
