@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-
+                    }
                         if (showExitConfirmation) {
                             AlertDialog(
                                 onDismissRequest = { showExitConfirmation = false },
