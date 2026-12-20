@@ -54,7 +54,6 @@ fun HomeScreen(
     onLadderToggled: (Boolean) -> Unit,
     onStartGame: () -> Unit,
     onOpenAnalysis: () -> Unit = {},
-    // Tournament hooks (safe defaults so callers can wire incrementally)
     tournamentMode: Boolean = false,
     onPlayModeChanged: (PlayMode) -> Unit = { mode ->
         onLadderToggled(mode == PlayMode.Rated)
@@ -73,10 +72,26 @@ fun HomeScreen(
     val boardTheme = BoardThemePrefs.currentTheme
     val pieceRevision = BoardThemePrefs.pieceRevision
 
-    val activeMode = when {
+    var localModeOverride by remember { mutableStateOf<PlayMode?>(null) }
+    LaunchedEffect(tournamentMode, state.ladderEnabled) {
+        localModeOverride = null
+    }
+
+    val activeMode = localModeOverride ?: when {
         tournamentMode -> PlayMode.Tournament
         state.ladderEnabled -> PlayMode.Rated
         else -> PlayMode.Unrated
+    }
+
+    var localBracket by remember(tournamentBracket) { mutableStateOf(tournamentBracket) }
+    var localPairings by remember(localBracket, tournamentPairings) {
+        mutableStateOf(
+            if (tournamentPairings.isNotEmpty()) tournamentPairings
+            else TournamentController.createRoundRobin(
+                humanElo = state.playerRating.roundToInt(),
+                bracket = localBracket
+            )
+        )
     }
 
     val quickPresets = listOf(
@@ -139,7 +154,7 @@ fun HomeScreen(
                         text = when (activeMode) {
                             PlayMode.Rated -> "Glicko-2 • ${state.playerRating.roundToInt()}"
                             PlayMode.Unrated -> "Custom • ${state.targetElo}"
-                            PlayMode.Tournament -> "${tournamentBracket.title} • ${tournamentBracket.subtitle}"
+                            PlayMode.Tournament -> "${localBracket.title} • ${localBracket.subtitle}"
                         },
                         fontSize = 13.sp,
                         color = TextMuted
@@ -147,7 +162,6 @@ fun HomeScreen(
                 }
             }
 
-            // 3-way mode toggle: Rated / Unrated / Tournament
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -165,7 +179,15 @@ fun HomeScreen(
                                 color = if (selected) ActiveAmber else PillBorder,
                                 shape = RoundedCornerShape(18.dp)
                             )
-                            .clickable { onPlayModeChanged(mode) },
+                            .clickable {
+                                localModeOverride = mode
+                                when (mode) {
+                                    PlayMode.Rated -> onLadderToggled(true)
+                                    PlayMode.Unrated -> onLadderToggled(false)
+                                    PlayMode.Tournament -> onLadderToggled(false)
+                                }
+                                onPlayModeChanged(mode)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -411,12 +433,37 @@ fun HomeScreen(
 
         if (activeMode == PlayMode.Tournament) {
             TournamentScheduleSection(
-                bracket = tournamentBracket,
-                pairings = tournamentPairings,
-                onSelectBracket = onTournamentBracketChanged,
-                onReset = onResetTournament,
-                onSetResult = onSetTournamentResult,
-                onPlayPairing = onPlayTournamentPairing,
+                bracket = localBracket,
+                pairings = localPairings,
+                onSelectBracket = { chosen ->
+                    localBracket = chosen
+                    localPairings = TournamentController.createRoundRobin(
+                        humanElo = state.playerRating.roundToInt(),
+                        bracket = chosen
+                    )
+                    onTournamentBracketChanged(chosen)
+                },
+                onReset = {
+                    localPairings = TournamentController.createRoundRobin(
+                        humanElo = state.playerRating.roundToInt(),
+                        bracket = localBracket,
+                        shuffleSeats = true
+                    )
+                    onResetTournament()
+                },
+                onSetResult = { pairingId, res ->
+                    localPairings = localPairings.map { p ->
+                        if (p.id == pairingId) p.copy(result = res) else p
+                    }
+                    onSetTournamentResult(pairingId, res)
+                },
+                onPlayPairing = { pairing ->
+                    val opp = if (pairing.white.isHuman) pairing.black else pairing.white
+                    onSideChanged(if (pairing.white.isHuman) PlayerSide.White else PlayerSide.Black)
+                    onEloChanged(opp.elo)
+                    onPlayTournamentPairing(pairing)
+                    onStartGame()
+                },
                 glassBrush = glassBrush,
                 glassBorderBrush = glassBorderBrush
             )
@@ -505,15 +552,11 @@ private fun TournamentScheduleSection(
     glassBrush: Brush,
     glassBorderBrush: Brush
 ) {
-    val effectivePairings = remember(pairings, bracket) {
-        if (pairings.isNotEmpty()) pairings
-        else TournamentController.createRoundRobin(bracket = bracket)
+    val standings = remember(pairings) {
+        TournamentController.computeStandings(pairings)
     }
-    val standings = remember(effectivePairings) {
-        TournamentController.computeStandings(effectivePairings)
-    }
-    val rounds = remember(effectivePairings) {
-        effectivePairings.groupBy { it.round }.toSortedMap()
+    val rounds = remember(pairings) {
+        pairings.groupBy { it.round }.toSortedMap()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -547,7 +590,6 @@ private fun TournamentScheduleSection(
             }
         }
 
-        // Bracket selector row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -578,7 +620,6 @@ private fun TournamentScheduleSection(
             }
         }
 
-        // Compact live standings
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -610,7 +651,6 @@ private fun TournamentScheduleSection(
             }
         }
 
-        // Rounds & pairings
         rounds.forEach { (roundNum, roundPairings) ->
             Text(
                 text = "ROUND $roundNum",
