@@ -18,6 +18,7 @@ import com.example.maiakotlin.ui.components.FloatingNavBar
 import com.example.maiakotlin.ui.components.NavTab
 import com.example.maiakotlin.ui.screens.GameScreen
 import com.example.maiakotlin.ui.screens.HomeScreen
+import com.example.maiakotlin.ui.screens.PlayMode
 import com.example.maiakotlin.ui.screens.ProfileScreen
 import com.example.maiakotlin.ui.screens.SettingsScreen
 import com.example.maiakotlin.ui.theme.MaiaKotlinTheme
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
                 val vm: AppViewModel = viewModel()
                 var currentTab by remember { mutableStateOf(NavTab.Play) }
                 var inGame by remember { mutableStateOf(false) }
+                var tournamentMode by remember { mutableStateOf(false) }
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -66,6 +68,11 @@ class MainActivity : ComponentActivity() {
                                         onEloChanged = vm::setTargetElo,
                                         onTimePresetChanged = vm::setTimePreset,
                                         onLadderToggled = vm::setLadderEnabled,
+                                        tournamentMode = tournamentMode,
+                                        onPlayModeChanged = { mode ->
+                                            tournamentMode = mode == PlayMode.Tournament
+                                            vm.setLadderEnabled(mode == PlayMode.Rated)
+                                        },
                                         onStartGame = {
                                             vm.startNewGame()
                                             inGame = true
