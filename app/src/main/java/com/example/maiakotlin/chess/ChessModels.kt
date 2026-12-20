@@ -167,5 +167,51 @@ data class BoardState(
                 fullMoveNumber = fullMove
             )
         }
+
+        fun parseFen(fen: String): BoardState {
+            val parts = fen.trim().split(Regex("\\s+"))
+            require(parts.size == 6) { "FEN must contain six fields." }
+            require(parts[1] == "w" || parts[1] == "b") { "Turn must be w or b." }
+            require(
+                parts[2] == "-" ||
+                    (parts[2].all { it in "KQkq" } && parts[2].toSet().size == parts[2].length)
+            ) { "Castling rights are invalid." }
+            require(parts[3] == "-" || Square.fromAlgebraic(parts[3]) != null) {
+                "En passant square is invalid."
+            }
+            require(parts[4].toIntOrNull()?.let { it >= 0 } == true) {
+                "Halfmove clock must be a non-negative number."
+            }
+            require(parts[5].toIntOrNull()?.let { it >= 1 } == true) {
+                "Fullmove number must be a positive number."
+            }
+
+            val ranks = parts[0].split('/')
+            require(ranks.size == 8) { "Piece placement must contain eight ranks." }
+            val pieces = mutableMapOf<Square, ChessPiece>()
+            ranks.forEachIndexed { rankIndex, rankText ->
+                var file = 0
+                rankText.forEach { symbol ->
+                    if (symbol in '1'..'8') {
+                        file += symbol.digitToInt()
+                    } else {
+                        val piece = ChessPiece.fromFenChar(symbol)
+                            ?: throw IllegalArgumentException("Piece placement contains an invalid piece.")
+                        require(file < 8) { "A rank contains more than eight squares." }
+                        pieces[Square(file, 7 - rankIndex)] = piece
+                        file++
+                    }
+                    require(file <= 8) { "A rank contains more than eight squares." }
+                }
+                require(file == 8) { "Each rank must contain exactly eight squares." }
+            }
+            require(
+                pieces.values.count { it == ChessPiece(true, PieceRole.King) } == 1 &&
+                    pieces.values.count { it == ChessPiece(false, PieceRole.King) } == 1
+            ) { "Position must contain one king of each color." }
+
+            val parsed = fromFen(fen)
+            return parsed.copy(fenHistory = listOf(parsed.toFen()))
+        }
     }
 }

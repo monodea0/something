@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
@@ -27,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,6 +40,7 @@ import com.example.maiakotlin.TournamentController
 import com.example.maiakotlin.TournamentPairing
 import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
+import com.example.maiakotlin.ui.components.BoardCustomizerDialog
 import kotlin.math.roundToInt
 
 enum class PlayMode(val label: String) {
@@ -54,6 +58,7 @@ fun HomeScreen(
     onLadderToggled: (Boolean) -> Unit,
     onStartGame: () -> Unit,
     onOpenAnalysis: () -> Unit = {},
+    onImportFen: (String) -> String? = { null },
     tournamentMode: Boolean = false,
     onPlayModeChanged: (PlayMode) -> Unit = { mode ->
         onLadderToggled(mode == PlayMode.Rated)
@@ -66,6 +71,7 @@ fun HomeScreen(
     onResetTournament: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     LaunchedEffect(Unit) {
         BoardThemePrefs.init(context)
     }
@@ -73,7 +79,6 @@ fun HomeScreen(
     val pieceRevision = BoardThemePrefs.pieceRevision
 
     var localModeOverride by remember { mutableStateOf<PlayMode?>(null) }
-    var modeOptionsExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(tournamentMode, state.ladderEnabled) {
         localModeOverride = null
     }
@@ -83,9 +88,10 @@ fun HomeScreen(
         state.ladderEnabled -> PlayMode.Rated
         else -> PlayMode.Unrated
     }
-    LaunchedEffect(activeMode) {
-        modeOptionsExpanded = false
-    }
+    var showFenImporter by remember { mutableStateOf(false) }
+    var showBoardCustomizer by remember { mutableStateOf(false) }
+    var fenText by remember { mutableStateOf("") }
+    var fenError by remember { mutableStateOf<String?>(null) }
 
     var localBracket by remember(tournamentBracket) { mutableStateOf(tournamentBracket) }
     var localPairings by remember(localBracket, tournamentPairings) {
@@ -109,9 +115,11 @@ fun HomeScreen(
 
     var previewedGameId by remember { mutableStateOf<String?>(null) }
     val previewedGame = state.recentGames.find { it.id == previewedGameId }
-    val miniBoardState = remember(previewedGame?.fen) {
+    val miniBoardState = remember(previewedGame?.fen, state.setupFen) {
         if (previewedGame != null) {
             runCatching { BoardState.fromFen(previewedGame.fen) }.getOrElse { BoardState.initial() }
+        } else if (state.setupFen != null) {
+            runCatching { BoardState.fromFen(state.setupFen) }.getOrElse { BoardState.initial() }
         } else {
             BoardState.initial()
         }
@@ -143,7 +151,7 @@ fun HomeScreen(
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Maia",
+                    text = "Play chess",
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
@@ -160,70 +168,38 @@ fun HomeScreen(
                 )
             }
 
-            AnimatedVisibility(visible = !modeOptionsExpanded) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(PillSurface)
-                        .border(1.dp, PillBorder, RoundedCornerShape(22.dp))
-                        .clickable { modeOptionsExpanded = true }
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = activeMode.label,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ActiveAmber
-                    )
-                    Text(
-                        text = "Change",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextMuted
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = modeOptionsExpanded) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(PillSurface)
-                        .border(1.dp, PillBorder, RoundedCornerShape(22.dp))
-                        .padding(3.dp)
-                ) {
-                    PlayMode.entries.filterNot { it == activeMode }.forEach { mode ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(19.dp))
-                                .background(Color.Transparent)
-                                .clickable {
-                                    localModeOverride = mode
-                                    modeOptionsExpanded = false
-                                    when (mode) {
-                                        PlayMode.Rated -> onLadderToggled(true)
-                                        PlayMode.Unrated -> onLadderToggled(false)
-                                        PlayMode.Tournament -> onLadderToggled(false)
-                                    }
-                                    onPlayModeChanged(mode)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = mode.label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = TextMuted
-                            )
-                        }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(PillSurface)
+                    .border(1.dp, PillBorder, RoundedCornerShape(20.dp))
+                    .padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PlayMode.entries.forEach { mode ->
+                    val selected = mode == activeMode
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (selected) ActiveAmberBg else Color.Transparent)
+                            .clickable {
+                                localModeOverride = mode
+                                when (mode) {
+                                    PlayMode.Rated -> onLadderToggled(true)
+                                    PlayMode.Unrated -> onLadderToggled(false)
+                                    PlayMode.Tournament -> onLadderToggled(false)
+                                }
+                                onPlayModeChanged(mode)
+                            }
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = mode.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) ActiveAmber else TextMuted
+                        )
                     }
                 }
             }
@@ -382,7 +358,11 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (previewedGame != null) "END PREVIEW" else "TAP TO PLAY",
+                        text = when {
+                            previewedGame != null -> "GAME PREVIEW"
+                            state.setupFen != null -> "CUSTOM POSITION"
+                            else -> "NEW GAME"
+                        },
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (previewedGame != null) ActiveAmber else TextMuted,
@@ -428,33 +408,32 @@ fun HomeScreen(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(glassBrush)
-                        .border(1.dp, glassBorderBrush, RoundedCornerShape(16.dp))
-                        .clickable { onOpenAnalysis() },
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Analytics,
-                            contentDescription = "Analysis",
-                            tint = ActiveAmber,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Analysis",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary
-                        )
-                    }
+                    HomeToolButton(
+                        label = "Analysis",
+                        icon = { Icon(Icons.Rounded.Analytics, contentDescription = null) },
+                        onClick = onOpenAnalysis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HomeToolButton(
+                        label = "FEN",
+                        icon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null) },
+                        onClick = {
+                            fenText = state.setupFen.orEmpty()
+                            fenError = null
+                            showFenImporter = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    HomeToolButton(
+                        label = "Board",
+                        icon = { Icon(Icons.Rounded.Palette, contentDescription = null) },
+                        onClick = { showBoardCustomizer = true },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -568,10 +547,108 @@ fun HomeScreen(
                                 )
                             }
                         }
+
                     }
                 }
             }
         }
+    }
+
+    if (showFenImporter) {
+        AlertDialog(
+            onDismissRequest = { showFenImporter = false },
+            title = { Text("Set up a position", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Paste a FEN position to use next game.", color = TextMuted)
+                        TextButton(onClick = {
+                            clipboardManager.getText()?.text?.let {
+                                fenText = it
+                                fenError = null
+                            }
+                        }) {
+                            Text("Paste", color = ActiveAmber)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = fenText,
+                        onValueChange = {
+                            fenText = it
+                            fenError = null
+                        },
+                        placeholder = { Text("Paste FEN") },
+                        minLines = 2,
+                        maxLines = 4,
+                        singleLine = false,
+                        isError = fenError != null,
+                        supportingText = { fenError?.let { Text(it) } },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = ActiveAmber,
+                            cursorColor = ActiveAmber
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val error = onImportFen(fenText)
+                    if (error == null) {
+                        showFenImporter = false
+                    } else {
+                        fenError = error
+                    }
+                }) {
+                    Text("Use position", color = ActiveAmber)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFenImporter = false }) {
+                    Text("Cancel", color = TextMuted)
+                }
+            },
+            containerColor = ObsidianBg
+        )
+    }
+
+    if (showBoardCustomizer) {
+        BoardCustomizerDialog(
+            currentTheme = boardTheme,
+            onThemeChanged = { BoardThemePrefs.saveAndApply(context, it) },
+            onDismiss = { showBoardCustomizer = false }
+        )
+    }
+}
+
+@Composable
+private fun HomeToolButton(
+    label: String,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(PillSurface)
+            .border(1.dp, PillBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        CompositionLocalProvider(LocalContentColor provides ActiveAmber) {
+            icon()
+        }
+        Spacer(Modifier.width(5.dp))
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
     }
 }
 

@@ -4,11 +4,15 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,8 +36,27 @@ class MainActivity : ComponentActivity() {
             MaiaKotlinTheme {
                 val vm: AppViewModel = viewModel()
                 var currentTab by remember { mutableStateOf(NavTab.Play) }
+                var tabHistory by remember { mutableStateOf(emptyList<NavTab>()) }
                 var inGame by remember { mutableStateOf(false) }
                 var tournamentMode by remember { mutableStateOf(false) }
+                var showExitConfirmation by remember { mutableStateOf(false) }
+
+                BackHandler(enabled = !showExitConfirmation) {
+                    when {
+                        inGame -> {
+                            vm.saveAndLeaveToHome()
+                            inGame = false
+                            currentTab = NavTab.Play
+                            tabHistory = emptyList()
+                        }
+                        tabHistory.isNotEmpty() -> {
+                            currentTab = tabHistory.last()
+                            tabHistory = tabHistory.dropLast(1)
+                        }
+                        currentTab != NavTab.Play -> currentTab = NavTab.Play
+                        else -> showExitConfirmation = true
+                    }
+                }
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -55,6 +78,8 @@ class MainActivity : ComponentActivity() {
                                 onNavigateHome = {
                                     vm.saveAndLeaveToHome()
                                     inGame = false
+                                    currentTab = NavTab.Play
+                                    tabHistory = emptyList()
                                 }
                             )
                         }
@@ -77,6 +102,7 @@ class MainActivity : ComponentActivity() {
                                             vm.startNewGame()
                                             inGame = true
                                         },
+                                        onImportFen = vm::importFen,
                                         onOpenAnalysis = {
                                             val pgn = vm.exportLatestPgn()
                                             val share = Intent(Intent.ACTION_SEND).apply {
@@ -123,12 +149,40 @@ class MainActivity : ComponentActivity() {
                                 FloatingNavBar(
                                     selectedTab = currentTab,
                                     onTabSelected = { tab ->
-                                        if (tab == NavTab.Profile) vm.refreshRecentGames()
-                                        currentTab = tab
+                                        if (tab != currentTab) {
+                                            if (tab == NavTab.Profile) vm.refreshRecentGames()
+                                            tabHistory = if (tab == NavTab.Play) {
+                                                emptyList()
+                                            } else {
+                                                tabHistory + currentTab
+                                            }
+                                            currentTab = tab
+                                        }
                                     },
                                     modifier = Modifier.align(Alignment.BottomCenter)
                                 )
                             }
+                        }
+
+                        if (showExitConfirmation) {
+                            AlertDialog(
+                                onDismissRequest = { showExitConfirmation = false },
+                                title = { Text("Exit Maia?") },
+                                text = { Text("Are you sure you want to close the app?") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        showExitConfirmation = false
+                                        finish()
+                                    }) {
+                                        Text("Exit")
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showExitConfirmation = false }) {
+                                        Text("Stay")
+                                    }
+                                }
+                            )
                         }
                     }
                 }

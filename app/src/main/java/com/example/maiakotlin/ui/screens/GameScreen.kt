@@ -1,6 +1,8 @@
 package com.example.maiakotlin.ui.screens
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,11 +28,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.maiakotlin.AppUiState
 import com.example.maiakotlin.ClockState
 import com.example.maiakotlin.UserPrefs
@@ -162,6 +167,10 @@ fun GameScreen(
             GameBoardGrid(
                 board = displayedBoard,
                 selectedSquare = state.selectedSquare.takeIf { state.viewedPly == state.board.ply },
+                premoveFrom = state.premoveFrom,
+                premoveTo = state.premoveTo,
+                lastMove = lastMoveAt(state.board, state.viewedPly),
+                animationKey = state.viewedPly,
                 flipped = flipped,
                 lightSquare = boardTheme.lightTileColor,
                 darkSquare = boardTheme.darkTileColor,
@@ -246,6 +255,10 @@ fun GameScreen(
 private fun GameBoardGrid(
     board: BoardState,
     selectedSquare: Square?,
+    premoveFrom: Square?,
+    premoveTo: Square?,
+    lastMove: Pair<Square, Square>?,
+    animationKey: Int,
     flipped: Boolean,
     lightSquare: Color,
     darkSquare: Color,
@@ -254,54 +267,106 @@ private fun GameBoardGrid(
     onSquareTap: (Square) -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val customBitmaps = remember(pieceSetName, pieceRevision) {
         BoardThemePrefs.loadAllCustomPieceBitmaps(context, sizePx = 128)
     }
+    val moveProgress = remember { Animatable(1f) }
+    LaunchedEffect(animationKey, lastMove) {
+        if (lastMove != null && animationKey > 0) {
+            moveProgress.snapTo(0f)
+            moveProgress.animateTo(1f, animationSpec = tween(durationMillis = 220))
+        } else {
+            moveProgress.snapTo(1f)
+        }
+    }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        for (row in 0..7) {
-            val rank = if (flipped) row else 7 - row
-            Row(modifier = Modifier.weight(1f)) {
-                for (col in 0..7) {
-                    val file = if (flipped) 7 - col else col
-                    val sq = Square(file, rank)
-                    val isLight = (file + rank) % 2 == 1
-                    val isSelected = selectedSquare == sq
-                    val piece = board.pieceAt(sq)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val cellSizePx = with(density) { (maxWidth / 8).toPx() }
+        Column(modifier = Modifier.fillMaxSize()) {
+            for (row in 0..7) {
+                val rank = if (flipped) row else 7 - row
+                Row(modifier = Modifier.weight(1f)) {
+                    for (col in 0..7) {
+                        val file = if (flipped) 7 - col else col
+                        val sq = Square(file, rank)
+                        val isLight = (file + rank) % 2 == 1
+                        val isSelected = selectedSquare == sq
+                        val isPremoveFrom = premoveFrom == sq
+                        val isPremoveTo = premoveTo == sq
+                        val isLastMoveFrom = lastMove?.first == sq
+                        val isLastMoveTo = lastMove?.second == sq
+                        val piece = board.pieceAt(sq)
+                        val moveFromColumn = lastMove?.first?.let { if (flipped) 7 - it.file else it.file }
+                        val moveFromRow = lastMove?.first?.let { if (flipped) it.rank else 7 - it.rank }
+                        val moveToColumn = lastMove?.second?.let { if (flipped) 7 - it.file else it.file }
+                        val moveToRow = lastMove?.second?.let { if (flipped) it.rank else 7 - it.rank }
+                        val translationX = if (piece != null && isLastMoveTo && moveFromColumn != null && moveToColumn != null) {
+                            (moveFromColumn - moveToColumn) * cellSizePx * (1f - moveProgress.value)
+                        } else {
+                            0f
+                        }
+                        val translationY = if (piece != null && isLastMoveTo && moveFromRow != null && moveToRow != null) {
+                            (moveFromRow - moveToRow) * cellSizePx * (1f - moveProgress.value)
+                        } else {
+                            0f
+                        }
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(if (isLight) lightSquare else darkSquare)
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(2.dp, ActiveAmber, RoundedCornerShape(0.dp))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(if (isLight) lightSquare else darkSquare)
+                                .clickable { onSquareTap(sq) }
+                                .zIndex(if (isLastMoveTo && moveProgress.value < 1f) 1f else 0f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isPremoveFrom -> Box(
+                                    Modifier.fillMaxSize()
+                                        .background(ActiveAmber.copy(alpha = 0.32f))
+                                        .border(2.dp, ActiveAmber, RoundedCornerShape(0.dp))
+                                )
+                                isPremoveTo -> Box(
+                                    Modifier.fillMaxSize()
+                                        .background(Color(0xFF72C98B).copy(alpha = 0.32f))
+                                        .border(2.dp, Color(0xFF72C98B), RoundedCornerShape(0.dp))
+                                )
+                                isSelected -> Box(
+                                    Modifier.fillMaxSize()
+                                        .background(ActiveAmber.copy(alpha = 0.24f))
+                                        .border(2.dp, ActiveAmber, RoundedCornerShape(0.dp))
+                                )
+                                isLastMoveFrom || isLastMoveTo -> Box(Modifier.fillMaxSize().background(ActiveAmber.copy(alpha = 0.18f)))
+                            }
+                            if (piece != null) {
+                                val pieceModifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(2.dp)
+                                    .graphicsLayer {
+                                        this.translationX = translationX
+                                        this.translationY = translationY
+                                    }
+                                val customBitmap = customBitmaps[piece]
+                                if (customBitmap != null) {
+                                    Image(
+                                        bitmap = customBitmap,
+                                        contentDescription = "${if (piece.isWhite) "White" else "Black"} ${piece.role.name}",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = pieceModifier
+                                    )
                                 } else {
-                                    Modifier
+                                    Text(
+                                        text = gamePieceUnicode(piece),
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (piece.isWhite) Color(0xFFFFFDF9) else Color(0xFF14110E),
+                                        modifier = Modifier.graphicsLayer {
+                                            this.translationX = translationX
+                                            this.translationY = translationY
+                                        }
+                                    )
                                 }
-                            )
-                            .clickable { onSquareTap(sq) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (piece != null) {
-                            val customBitmap = customBitmaps[piece]
-                            if (customBitmap != null) {
-                                Image(
-                                    bitmap = customBitmap,
-                                    contentDescription = "${if (piece.isWhite) "White" else "Black"} ${piece.role.name}",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(2.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = gamePieceUnicode(piece),
-                                    fontSize = 24.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (piece.isWhite) Color(0xFFFFFDF9) else Color(0xFF14110E)
-                                )
                             }
                         }
                     }
@@ -309,6 +374,25 @@ private fun GameBoardGrid(
             }
         }
     }
+
+}
+
+private fun lastMoveAt(board: BoardState, viewedPly: Int): Pair<Square, Square>? {
+    if (viewedPly <= 0) return null
+    val previousFen = board.fenHistory.getOrNull(viewedPly - 1) ?: return null
+    val currentFen = board.fenHistory.getOrNull(viewedPly) ?: return null
+    val previous = BoardState.fromFen(previousFen)
+    val current = BoardState.fromFen(currentFen)
+    val movedFrom = previous.pieces.entries.firstOrNull { (square, piece) ->
+        current.pieceAt(square) != piece && piece.isWhite == previous.isWhiteTurn
+    }?.key ?: return null
+    val movingPiece = previous.pieceAt(movedFrom) ?: return null
+    val movedTo = current.pieces.entries.firstOrNull { (square, piece) ->
+        previous.pieceAt(square) != piece &&
+            piece.isWhite == movingPiece.isWhite &&
+            (piece.role == movingPiece.role || movingPiece.role == PieceRole.Pawn)
+    }?.key ?: return null
+    return movedFrom to movedTo
 }
 
 private fun gamePieceUnicode(piece: ChessPiece): String = when (piece.role) {
