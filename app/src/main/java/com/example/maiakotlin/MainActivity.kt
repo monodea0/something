@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
                         currentTab != NavTab.Play -> currentTab = NavTab.Play
                         else -> showExitConfirmation = true
                     }
+                }
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
