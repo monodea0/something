@@ -63,6 +63,7 @@ data class AppUiState(
     val selectedSquare: Square? = null,
     val premoveFrom: Square? = null,
     val premoveTo: Square? = null,
+    val setupFen: String? = null,
     val pendingPromotion: PendingPromotion? = null,
     val takebacksUsed: Int = 0,
     val playerIsWhite: Boolean = true,
@@ -308,6 +309,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         uiState = uiState.copy(selectedTab = 0, selectedSquare = null)
     }
 
+    fun importFen(fen: String): String? {
+        return try {
+            val parsed = BoardState.parseFen(fen)
+            uiState = uiState.copy(
+                setupFen = parsed.toFen(),
+                rated = false,
+                ladderEnabled = false
+            )
+            null
+        } catch (error: IllegalArgumentException) {
+            error.message ?: "Invalid FEN."
+        }
+    }
+
     fun refreshRecentGames() {
         uiState = uiState.copy(recentGames = uiState.recentGames)
     }
@@ -319,12 +334,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun startNewGame() {
         gameGeneration++
         val chosenSide = uiState.sideChoice
-        val side = when (chosenSide) {
-            PlayerSide.White -> true
-            PlayerSide.Black -> false
-            PlayerSide.Random -> listOf(true, false).random()
+        val importedFen = uiState.setupFen
+        val fresh = importedFen
+            ?.let(BoardState::parseFen)
+            ?: BoardState.initial()
+        val side = if (importedFen != null) {
+            fresh.isWhiteTurn
+        } else {
+            when (chosenSide) {
+                PlayerSide.White -> true
+                PlayerSide.Black -> false
+                PlayerSide.Random -> listOf(true, false).random()
+            }
         }
-        val fresh = BoardState.initial()
         val preset = uiState.timePreset
         val isUnlimited = preset.initialMillis <= 0L
         val startsWithMaia = !side
@@ -338,6 +360,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         uiState = uiState.copy(
             board = fresh,
             viewedPly = 0,
+            setupFen = null,
             selectedSquare = null,
             premoveFrom = null,
             premoveTo = null,
