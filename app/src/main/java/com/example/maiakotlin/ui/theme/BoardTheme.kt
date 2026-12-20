@@ -129,7 +129,7 @@ object BoardThemePrefs {
         val lowerName = displayName.lowercase()
         var importedCount = 0
 
-        val readOk = runCatching {
+        val readOk: Boolean = runCatching {
             context.contentResolver.openInputStream(uri)?.use { rawInput ->
                 if (lowerName.endsWith(".zip")) {
                     ZipInputStream(rawInput.buffered()).use { zip ->
@@ -159,6 +159,7 @@ object BoardThemePrefs {
                     }
                     if (outFile.length() > 0L) importedCount++
                 }
+                true
             } ?: false
         }.getOrDefault(false)
 
