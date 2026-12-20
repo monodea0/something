@@ -20,7 +20,6 @@ import com.example.maiakotlin.ui.screens.GameScreen
 import com.example.maiakotlin.ui.screens.HomeScreen
 import com.example.maiakotlin.ui.screens.ProfileScreen
 import com.example.maiakotlin.ui.screens.SettingsScreen
-import com.example.maiakotlin.ui.screens.TournamentScreen
 import com.example.maiakotlin.ui.theme.MaiaKotlinTheme
 import com.example.maiakotlin.ui.theme.ObsidianBg
 
@@ -33,7 +32,6 @@ class MainActivity : ComponentActivity() {
                 val vm: AppViewModel = viewModel()
                 var currentTab by remember { mutableStateOf(NavTab.Play) }
                 var inGame by remember { mutableStateOf(false) }
-                var showTournament by remember { mutableStateOf(false) }
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -56,13 +54,6 @@ class MainActivity : ComponentActivity() {
                                     vm.saveAndLeaveToHome()
                                     inGame = false
                                 }
-                            )
-                        }
-
-                        showTournament -> {
-                            TournamentScreen(
-                                humanElo = vm.uiState.playerRating.toInt(),
-                                onBack = { showTournament = false }
                             )
                         }
 
@@ -92,8 +83,7 @@ class MainActivity : ComponentActivity() {
 
                                     NavTab.Profile -> ProfileScreen(
                                         state = vm.uiState,
-                                        onDeleteGame = vm::deleteRecentGame,
-                                        onOpenTournament = { showTournament = true }
+                                        onDeleteGame = vm::deleteRecentGame
                                     )
 
                                     NavTab.Settings -> SettingsScreen(
