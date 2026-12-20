@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -37,6 +38,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.maiakotlin.AppUiState
 import com.example.maiakotlin.AppViewModel
 import com.example.maiakotlin.R
+import com.example.maiakotlin.chess.BoardState
+import com.example.maiakotlin.chess.ChessPiece
+import com.example.maiakotlin.chess.PieceRole
+import com.example.maiakotlin.chess.Square
 import com.example.maiakotlin.engine.MaiaModelKind
 import com.example.maiakotlin.ui.theme.*
 
@@ -54,13 +59,26 @@ fun SettingsScreen(
     val context = LocalContext.current
     val vm: AppViewModel = viewModel()
 
+    LaunchedEffect(Unit) {
+        BoardThemePrefs.init(context)
+    }
+
+    val theme = BoardThemePrefs.currentTheme
+    val pieceRevision = BoardThemePrefs.pieceRevision
+    val pieceSetLabel = BoardThemePrefs.pieceSetLabel
+
     var selectedKind by remember { mutableStateOf<MaiaModelKind?>(null) }
     var showColorMixer by remember { mutableStateOf(false) }
     var mixerTab by remember { mutableIntStateOf(0) } // 0 = Light Tiles, 1 = Dark Tiles
 
-    var lightColor by remember { mutableStateOf(Color(0xFF4A4238)) }
-    var darkColor by remember { mutableStateOf(Color(0xFF332D26)) }
-    var pieceSetLabel by remember { mutableStateOf("Custom Lichess piece set active • Tap to replace") }
+    // Draft colors inside the mixer dialog, synced from BoardThemePrefs when opened
+    var draftLight by remember { mutableStateOf(theme.lightTileColor) }
+    var draftDark by remember { mutableStateOf(theme.darkTileColor) }
+
+    val previewBoard = remember { BoardState.initial() }
+    val customBitmaps = remember(theme.pieceSetName, pieceRevision) {
+        BoardThemePrefs.loadAllCustomPieceBitmaps(context, sizePx = 128)
+    }
 
     val exportZipAction = onExportPgnZip ?: {
         val zipFile = vm.exportPgnHistoryZip(context)
@@ -95,13 +113,17 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             val name = uri.lastPathSegment?.substringAfterLast('/') ?: "pieces.zip"
-            pieceSetLabel = "Imported: $name • Tap to replace"
-            if (onImportPieces != null) {
-                onImportPieces(uri, name)
-            } else {
-                Toast.makeText(context, "Selected pieces: $name", Toast.LENGTH_SHORT).show()
-            }
+            val result = BoardThemePrefs.importPieceSetFromUri(context, uri, name)
+            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+            onImportPieces?.invoke(uri, name)
         }
+    }
+
+    fun openMixer() {
+        draftLight = BoardThemePrefs.currentTheme.lightTileColor
+        draftDark = BoardThemePrefs.currentTheme.darkTileColor
+        mixerTab = 0
+        showColorMixer = true
     }
 
     LazyColumn(
@@ -136,7 +158,7 @@ fun SettingsScreen(
             }
         }
 
-        // Board Preview
+        // Board Preview (shares BoardThemePrefs colors & custom pieces with HomeScreen & ChessBoardView)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -148,26 +170,20 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
+                        .height(184.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(PillSurface)
                         .border(1.dp, PillBorder, RoundedCornerShape(18.dp))
-                        .clickable { showColorMixer = true },
+                        .clickable { openMixer() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.size(148.dp)) {
-                        val tile = size.minDimension / 8f
-                        for (r in 0 until 8) {
-                            for (c in 0 until 8) {
-                                val isLight = (r + c) % 2 == 0
-                                drawRect(
-                                    color = if (isLight) lightColor else darkColor,
-                                    topLeft = Offset(c * tile, r * tile),
-                                    size = Size(tile, tile)
-                                )
-                            }
-                        }
-                    }
+                    SettingsMiniBoard(
+                        board = previewBoard,
+                        lightSquare = theme.lightTileColor,
+                        darkSquare = theme.darkTileColor,
+                        customBitmaps = customBitmaps,
+                        modifier = Modifier.size(160.dp)
+                    )
                 }
             }
         }
@@ -203,7 +219,7 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(PillSurface)
                     .border(1.dp, PillBorder, RoundedCornerShape(16.dp))
-                    .clickable { showColorMixer = true }
+                    .clickable { openMixer() }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -221,8 +237,8 @@ fun SettingsScreen(
                         .clip(RoundedCornerShape(8.dp))
                         .border(1.dp, PillBorder, RoundedCornerShape(8.dp))
                 ) {
-                    Box(Modifier.size(width = 24.dp, height = 28.dp).background(lightColor))
-                    Box(Modifier.size(width = 24.dp, height = 28.dp).background(darkColor))
+                    Box(Modifier.size(width = 24.dp, height = 28.dp).background(theme.lightTileColor))
+                    Box(Modifier.size(width = 24.dp, height = 28.dp).background(theme.darkTileColor))
                 }
             }
         }
@@ -256,6 +272,16 @@ fun SettingsScreen(
                 ) {
                     Text("Import Chess Pieces", fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     Text(pieceSetLabel, fontSize = 12.sp, color = TextMuted)
+                }
+                if (theme.pieceSetName == "custom") {
+                    TextButton(
+                        onClick = {
+                            BoardThemePrefs.resetToDefaultPieces(context)
+                            Toast.makeText(context, "Reset to default pieces", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Reset", color = ActiveAmber, fontSize = 12.sp)
+                    }
                 }
             }
         }
@@ -352,13 +378,13 @@ fun SettingsScreen(
     }
 
     if (showColorMixer) {
-        val activeColor = if (mixerTab == 0) lightColor else darkColor
+        val activeColor = if (mixerTab == 0) draftLight else draftDark
         val presets = listOf(
-            Color(0xFF4A4238) to Color(0xFF332D26),
-            Color(0xFFD9B89C) to Color(0xFF9C6F4E),
-            Color(0xFFCFD8DF) to Color(0xFF6B7F8E),
-            Color(0xFFE2E8CE) to Color(0xFF75915B),
-            Color(0xFFD6DCE5) to Color(0xFF536275)
+            Color(0xFF4A4238) to Color(0xFF231F1C),
+            Color(0xFFF0D9B5) to Color(0xFFB58863),
+            Color(0xFFDEE3E6) to Color(0xFF8CA2AD),
+            Color(0xFFEEEED2) to Color(0xFF769656),
+            Color(0xFFD0D5DD) to Color(0xFF475467)
         )
 
         AlertDialog(
@@ -367,6 +393,29 @@ fun SettingsScreen(
             title = { Text("Board Color Mixer", color = ActiveAmber, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, PillBorder, RoundedCornerShape(10.dp))
+                    ) {
+                        val cols = 8
+                        val rows = 2
+                        val w = size.width / cols
+                        val h = size.height / rows
+                        for (r in 0 until rows) {
+                            for (c in 0 until cols) {
+                                val isLight = (r + c) % 2 == 0
+                                drawRect(
+                                    color = if (isLight) draftLight else draftDark,
+                                    topLeft = Offset(c * w, r * h),
+                                    size = Size(w, h)
+                                )
+                            }
+                        }
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("Light Tiles", "Dark Tiles").forEachIndexed { idx, label ->
                             Button(
@@ -383,25 +432,17 @@ fun SettingsScreen(
                     }
 
                     fun updateChannel(r: Float? = null, g: Float? = null, b: Float? = null) {
-                        val nr = ((r ?: activeColor.red) * 255).toInt().coerceIn(0, 255)
-                        val ng = ((g ?: activeColor.green) * 255).toInt().coerceIn(0, 255)
-                        val nb = ((b ?: activeColor.blue) * 255).toInt().coerceIn(0, 255)
-                        val next = Color(nr, ng, nb)
-                        if (mixerTab == 0) lightColor = next else darkColor = next
+                        val next = Color(
+                            red = (r ?: activeColor.red).coerceIn(0f, 1f),
+                            green = (g ?: activeColor.green).coerceIn(0f, 1f),
+                            blue = (b ?: activeColor.blue).coerceIn(0f, 1f)
+                        )
+                        if (mixerTab == 0) draftLight = next else draftDark = next
                     }
 
-                    Slider(
-                        value = activeColor.red,
-                        onValueChange = { updateChannel(r = it) }
-                    )
-                    Slider(
-                        value = activeColor.green,
-                        onValueChange = { updateChannel(g = it) }
-                    )
-                    Slider(
-                        value = activeColor.blue,
-                        onValueChange = { updateChannel(b = it) }
-                    )
+                    Slider(value = activeColor.red, onValueChange = { updateChannel(r = it) })
+                    Slider(value = activeColor.green, onValueChange = { updateChannel(g = it) })
+                    Slider(value = activeColor.blue, onValueChange = { updateChannel(b = it) })
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         presets.forEach { (l, d) ->
@@ -411,8 +452,8 @@ fun SettingsScreen(
                                     .clip(CircleShape)
                                     .border(1.dp, PillBorder, CircleShape)
                                     .clickable {
-                                        lightColor = l
-                                        darkColor = d
+                                        draftLight = l
+                                        draftDark = d
                                     }
                             ) {
                                 Row(Modifier.fillMaxSize()) {
@@ -427,7 +468,12 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onBoardColorsChanged?.invoke(lightColor, darkColor)
+                        val updated = BoardThemePrefs.currentTheme.copy(
+                            lightTileColor = draftLight,
+                            darkTileColor = draftDark
+                        )
+                        BoardThemePrefs.saveAndApply(context, updated)
+                        onBoardColorsChanged?.invoke(draftLight, draftDark)
                         showColorMixer = false
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -445,4 +491,65 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun SettingsMiniBoard(
+    board: BoardState,
+    lightSquare: Color,
+    darkSquare: Color,
+    customBitmaps: Map<ChessPiece, ImageBitmap>,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        for (row in 0..7) {
+            val rank = 7 - row
+            Row(modifier = Modifier.weight(1f)) {
+                for (col in 0..7) {
+                    val file = col
+                    val sq = Square(file, rank)
+                    val isLight = (file + rank) % 2 == 1
+                    val piece = board.pieceAt(sq)
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(if (isLight) lightSquare else darkSquare),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (piece != null) {
+                            val bmp = customBitmaps[piece]
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = "${if (piece.isWhite) "White" else "Black"} ${piece.role.name}",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(1.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = settingsPieceUnicode(piece),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (piece.isWhite) Color(0xFFFFFDF9) else Color(0xFF14110E)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun settingsPieceUnicode(piece: ChessPiece): String = when (piece.role) {
+    PieceRole.King -> if (piece.isWhite) "♔" else "♚"
+    PieceRole.Queen -> if (piece.isWhite) "♕" else "♛"
+    PieceRole.Rook -> if (piece.isWhite) "♖" else "♜"
+    PieceRole.Bishop -> if (piece.isWhite) "♗" else "♝"
+    PieceRole.Knight -> if (piece.isWhite) "♘" else "♞"
+    PieceRole.Pawn -> if (piece.isWhite) "♙" else "♟"
 }
