@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,9 +32,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
+import com.example.maiakotlin.TournamentBracket
+import com.example.maiakotlin.TournamentController
+import com.example.maiakotlin.TournamentPairing
 import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
 import kotlin.math.roundToInt
+
+enum class PlayMode(val label: String) {
+    Rated("Rated"),
+    Unrated("Unrated"),
+    Tournament("Tournament")
+}
 
 @Composable
 fun HomeScreen(
@@ -41,7 +53,18 @@ fun HomeScreen(
     onTimePresetChanged: (TimePreset) -> Unit,
     onLadderToggled: (Boolean) -> Unit,
     onStartGame: () -> Unit,
-    onOpenAnalysis: () -> Unit = {}
+    onOpenAnalysis: () -> Unit = {},
+    // Tournament hooks (safe defaults so callers can wire incrementally)
+    tournamentMode: Boolean = false,
+    onPlayModeChanged: (PlayMode) -> Unit = { mode ->
+        onLadderToggled(mode == PlayMode.Rated)
+    },
+    tournamentBracket: TournamentBracket = TournamentBracket.ClubCircuit,
+    onTournamentBracketChanged: (TournamentBracket) -> Unit = {},
+    tournamentPairings: List<TournamentPairing> = emptyList(),
+    onSetTournamentResult: (pairingId: String, result: String) -> Unit = { _, _ -> },
+    onPlayTournamentPairing: (TournamentPairing) -> Unit = {},
+    onResetTournament: () -> Unit = {}
 ) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
@@ -49,6 +72,12 @@ fun HomeScreen(
     }
     val boardTheme = BoardThemePrefs.currentTheme
     val pieceRevision = BoardThemePrefs.pieceRevision
+
+    val activeMode = when {
+        tournamentMode -> PlayMode.Tournament
+        state.ladderEnabled -> PlayMode.Rated
+        else -> PlayMode.Unrated
+    }
 
     val quickPresets = listOf(
         TimePreset.Bullet1_0,
@@ -92,53 +121,66 @@ fun HomeScreen(
             .padding(top = 24.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Maia",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    letterSpacing = (-1).sp
-                )
-                Text(
-                    text = if (state.ladderEnabled) {
-                        "Glicko-2 • ${state.playerRating.roundToInt()}"
-                    } else {
-                        "Custom • ${state.targetElo}"
-                    },
-                    fontSize = 13.sp,
-                    color = TextMuted
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Maia",
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        letterSpacing = (-1).sp
+                    )
+                    Text(
+                        text = when (activeMode) {
+                            PlayMode.Rated -> "Glicko-2 • ${state.playerRating.roundToInt()}"
+                            PlayMode.Unrated -> "Custom • ${state.targetElo}"
+                            PlayMode.Tournament -> "${tournamentBracket.title} • ${tournamentBracket.subtitle}"
+                        },
+                        fontSize = 13.sp,
+                        color = TextMuted
+                    )
+                }
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(if (state.ladderEnabled) ActiveAmberBg else PillSurface)
-                    .border(
-                        width = 1.dp,
-                        color = if (state.ladderEnabled) ActiveAmber else PillBorder,
-                        shape = RoundedCornerShape(24.dp)
-                    )
-                    .clickable { onLadderToggled(!state.ladderEnabled) }
-                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            // 3-way mode toggle: Rated / Unrated / Tournament
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = if (state.ladderEnabled) "Rated" else "Unrated",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (state.ladderEnabled) ActiveAmber else TextPrimary
-                )
+                PlayMode.entries.forEach { mode ->
+                    val selected = activeMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (selected) ActiveAmberBg else PillSurface)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) ActiveAmber else PillBorder,
+                                shape = RoundedCornerShape(18.dp)
+                            )
+                            .clickable { onPlayModeChanged(mode) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = mode.label,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) ActiveAmber else TextPrimary
+                        )
+                    }
+                }
             }
         }
 
         AnimatedVisibility(
-            visible = !state.ladderEnabled,
+            visible = activeMode == PlayMode.Unrated,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
@@ -367,70 +409,285 @@ fun HomeScreen(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (activeMode == PlayMode.Tournament) {
+            TournamentScheduleSection(
+                bracket = tournamentBracket,
+                pairings = tournamentPairings,
+                onSelectBracket = onTournamentBracketChanged,
+                onReset = onResetTournament,
+                onSetResult = onSetTournamentResult,
+                onPlayPairing = onPlayTournamentPairing,
+                glassBrush = glassBrush,
+                glassBorderBrush = glassBorderBrush
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "GAME HISTORY",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextMuted,
+                    letterSpacing = 1.6.sp
+                )
+
+                if (state.recentGames.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(glassBrush)
+                            .border(1.dp, glassBorderBrush, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
+                    ) {
+                        Text(
+                            text = "No games played yet. Tap the board to start.",
+                            fontSize = 13.sp,
+                            color = TextMuted
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.recentGames.take(6).forEach { game ->
+                            val isPreviewing = game.id == previewedGameId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (isPreviewing) ActiveAmberBg else PillSurface)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isPreviewing) ActiveAmber else Color.Transparent,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable {
+                                        previewedGameId = if (isPreviewing) null else game.id
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = game.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isPreviewing) ActiveAmber else TextPrimary
+                                    )
+                                    Text(
+                                        text = game.dateLabel,
+                                        fontSize = 11.sp,
+                                        color = TextMuted
+                                    )
+                                }
+                                Text(
+                                    text = game.resultLabel,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isPreviewing) ActiveAmber else TextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TournamentScheduleSection(
+    bracket: TournamentBracket,
+    pairings: List<TournamentPairing>,
+    onSelectBracket: (TournamentBracket) -> Unit,
+    onReset: () -> Unit,
+    onSetResult: (String, String) -> Unit,
+    onPlayPairing: (TournamentPairing) -> Unit,
+    glassBrush: Brush,
+    glassBorderBrush: Brush
+) {
+    val effectivePairings = remember(pairings, bracket) {
+        if (pairings.isNotEmpty()) pairings
+        else TournamentController.createRoundRobin(bracket = bracket)
+    }
+    val standings = remember(effectivePairings) {
+        TournamentController.computeStandings(effectivePairings)
+    }
+    val rounds = remember(effectivePairings) {
+        effectivePairings.groupBy { it.round }.toSortedMap()
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = "GAME HISTORY",
+                text = "TOURNAMENT SCHEDULE",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = TextMuted,
                 letterSpacing = 1.6.sp
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onReset() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "New draw",
+                    tint = ActiveAmber,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text("Redraw", fontSize = 12.sp, color = ActiveAmber, fontWeight = FontWeight.SemiBold)
+            }
+        }
 
-            if (state.recentGames.isEmpty()) {
+        // Bracket selector row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TournamentBracket.entries.forEach { b ->
+                val selected = b == bracket
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(glassBrush)
-                        .border(1.dp, glassBorderBrush, RoundedCornerShape(16.dp))
-                        .padding(16.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) ActiveAmberBg else PillSurface)
+                        .border(
+                            1.dp,
+                            if (selected) ActiveAmber else PillBorder,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable { onSelectBracket(b) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = "No games played yet. Tap the board to start.",
+                        text = b.title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) ActiveAmber else TextPrimary
+                    )
+                }
+            }
+        }
+
+        // Compact live standings
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(glassBrush)
+                .border(1.dp, glassBorderBrush, RoundedCornerShape(16.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            standings.forEachIndexed { idx, s ->
+                val ptsLabel = if (s.points % 1.0 == 0.0) s.points.roundToInt().toString() else s.points.toString()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${idx + 1}. ${s.player.name}",
                         fontSize = 13.sp,
+                        fontWeight = if (s.player.isHuman) FontWeight.Bold else FontWeight.Medium,
+                        color = if (s.player.isHuman) ActiveAmber else TextPrimary
+                    )
+                    Text(
+                        text = "$ptsLabel pts (${s.played})",
+                        fontSize = 12.sp,
                         color = TextMuted
                     )
                 }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.recentGames.take(6).forEach { game ->
-                        val isPreviewing = game.id == previewedGameId
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (isPreviewing) ActiveAmberBg else PillSurface)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isPreviewing) ActiveAmber else Color.Transparent,
-                                    shape = RoundedCornerShape(16.dp)
-                                )
-                                .clickable {
-                                    previewedGameId = if (isPreviewing) null else game.id
+            }
+        }
+
+        // Rounds & pairings
+        rounds.forEach { (roundNum, roundPairings) ->
+            Text(
+                text = "ROUND $roundNum",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = ActiveAmber,
+                letterSpacing = 1.4.sp
+            )
+            roundPairings.forEach { pairing ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(PillSurface)
+                        .border(1.dp, PillBorder, RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${pairing.white.name} vs ${pairing.black.name}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary
+                        )
+                        if (pairing.white.isHuman || pairing.black.isHuman) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(ActiveAmberBg)
+                                    .clickable { onPlayPairing(pairing) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play pairing",
+                                        tint = ActiveAmber,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text("Play", fontSize = 11.sp, color = ActiveAmber, fontWeight = FontWeight.Bold)
                                 }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("1-0", "1/2-1/2", "0-1").forEach { res ->
+                            val selected = pairing.result == res
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) ActiveAmberBg else ObsidianBg)
+                                    .border(
+                                        1.dp,
+                                        if (selected) ActiveAmber else PillBorder,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSetResult(pairing.id, res) }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    text = game.title,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isPreviewing) ActiveAmber else TextPrimary
-                                )
-                                Text(
-                                    text = game.dateLabel,
-                                    fontSize = 11.sp,
-                                    color = TextMuted
+                                    text = if (res == "1/2-1/2") "½-½" else res,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) ActiveAmber else TextMuted
                                 )
                             }
-                            Text(
-                                text = game.resultLabel,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isPreviewing) ActiveAmber else TextMuted
-                            )
                         }
                     }
                 }
