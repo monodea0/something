@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -451,20 +450,7 @@ private fun MiniBoardPreview(
 ) {
     val context = LocalContext.current
     val customBitmaps = remember(pieceSetName, pieceRevision) {
-        if (pieceSetName != "custom") {
-            emptyMap<ChessPiece, ImageBitmap>()
-        } else {
-            val map = mutableMapOf<ChessPiece, ImageBitmap>()
-            for (isWhite in listOf(true, false)) {
-                for (role in PieceRole.entries) {
-                    val piece = ChessPiece(isWhite, role)
-                    BoardThemePrefs.customPieceBitmap(context, piece, sizePx = 128)?.let { bmp ->
-                        map[piece] = bmp
-                    }
-                }
-            }
-            map
-        }
+        BoardThemePrefs.loadAllCustomPieceBitmaps(context, sizePx = 128)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
