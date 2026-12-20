@@ -90,14 +90,14 @@ fun ProfileScreen(
 
     val peakRating = activeHistory.maxOfOrNull { it.rating }?.roundToInt() ?: activeRating
 
-    val wins = state.recentGames.count { game ->
-        (game.title.startsWith("You") && game.resultLabel == "1-0") ||
-            (game.title.endsWith("You") && game.resultLabel == "0-1")
+    val wins = state.recentGames.count {
+        (it.title.startsWith("You") && it.resultLabel == "1-0") ||
+            (it.title.endsWith("You") && it.resultLabel == "0-1")
     }
-    val draws = state.recentGames.count { game.resultLabel == "1/2-1/2" }
-    val losses = state.recentGames.count { game ->
-        (game.title.startsWith("You") && game.resultLabel == "0-1") ||
-            (game.title.endsWith("You") && game.resultLabel == "1-0")
+    val draws = state.recentGames.count { it.resultLabel == "1/2-1/2" }
+    val losses = state.recentGames.count {
+        (it.title.startsWith("You") && it.resultLabel == "0-1") ||
+            (it.title.endsWith("You") && it.resultLabel == "1-0")
     }
 
     val glassBrush = Brush.verticalGradient(
