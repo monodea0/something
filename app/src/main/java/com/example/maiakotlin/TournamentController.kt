@@ -1,5 +1,7 @@
 package com.example.maiakotlin
 
+import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.random.Random
 
 enum class TournamentBracket(
@@ -53,10 +55,6 @@ data class TournamentStanding(
 )
 
 object TournamentController {
-    /**
-     * Generates a single round-robin schedule using the circle method,
-     * giving every Maia entry a unique slot ID so mirror brackets (e.g. two 1900s) work cleanly.
-     */
     fun createRoundRobin(
         humanName: String = "You",
         humanElo: Int = 1500,
@@ -119,7 +117,6 @@ object TournamentController {
             rotation.add(1, last)
         }
 
-        // In mirror brackets, add a showcase mirror match in the final round if none exists.
         if (bracket.allowMirrorMatches && pairings.none { it.white.elo == it.black.elo && !it.white.isHuman && !it.black.isHuman }) {
             val clones = players.filter { !it.isHuman && it.id != "bye" }
                 .groupBy { it.elo }
@@ -139,6 +136,33 @@ object TournamentController {
         }
 
         return pairings
+    }
+
+    fun simulateAiMatches(
+        pairings: List<TournamentPairing>,
+        overwriteExisting: Boolean = false,
+        rng: Random = Random(System.nanoTime())
+    ): List<TournamentPairing> {
+        return pairings.map { pairing ->
+            val isHumanMatch = pairing.white.isHuman || pairing.black.isHuman
+            if (isHumanMatch || (!overwriteExisting && pairing.result != null)) {
+                pairing
+            } else {
+                pairing.copy(result = rollMatchResult(pairing.white.elo, pairing.black.elo, rng))
+            }
+        }
+    }
+
+    private fun rollMatchResult(whiteElo: Int, blackElo: Int, rng: Random): String {
+        val expectedWhite = 1.0 / (1.0 + 10.0.pow((blackElo - whiteElo) / 400.0))
+        val drawChance = (0.24 - (abs(whiteElo - blackElo) / 2500.0)).coerceIn(0.06, 0.26)
+        val roll = rng.nextDouble()
+
+        return when {
+            roll < drawChance -> "1/2-1/2"
+            roll < drawChance + (1.0 - drawChance) * expectedWhite -> "1-0"
+            else -> "0-1"
+        }
     }
 
     fun computeStandings(pairings: List<TournamentPairing>): List<TournamentStanding> {
