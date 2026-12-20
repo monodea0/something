@@ -1,5 +1,36 @@
 package com.example.maiakotlin
 
+import kotlin.random.Random
+
+enum class TournamentBracket(
+    val title: String,
+    val subtitle: String,
+    val maiaElos: List<Int>,
+    val allowMirrorMatches: Boolean = false
+) {
+    NoobOpen(
+        title = "Noob Open",
+        subtitle = "1100–1400 • Entry ladder",
+        maiaElos = listOf(1100, 1200, 1300, 1400)
+    ),
+    ClubCircuit(
+        title = "Club Circuit",
+        subtitle = "1300–1700 • Mixed field",
+        maiaElos = listOf(1300, 1500, 1600, 1700)
+    ),
+    Masters(
+        title = "Masters",
+        subtitle = "1700–2100 • Contenders",
+        maiaElos = listOf(1700, 1900, 2000, 2100)
+    ),
+    WorldChampionship(
+        title = "World Championship",
+        subtitle = "Top Maias + mirror clones",
+        maiaElos = listOf(1900, 1900, 2100, 2100, 2300, 2500),
+        allowMirrorMatches = true
+    )
+}
+
 data class TournamentPlayer(
     val id: String,
     val name: String,
@@ -8,6 +39,7 @@ data class TournamentPlayer(
 )
 
 data class TournamentPairing(
+    val id: String,
     val round: Int,
     val white: TournamentPlayer,
     val black: TournamentPlayer,
@@ -22,19 +54,40 @@ data class TournamentStanding(
 
 object TournamentController {
     /**
-     * Generates a single round-robin schedule using the circle method.
+     * Generates a single round-robin schedule using the circle method,
+     * giving every Maia entry a unique slot ID so mirror brackets (e.g. two 1900s) work cleanly.
      */
     fun createRoundRobin(
         humanName: String = "You",
         humanElo: Int = 1500,
-        maiaElos: List<Int> = listOf(1100, 1300, 1500, 1700, 1900)
+        bracket: TournamentBracket = TournamentBracket.ClubCircuit,
+        maiaElos: List<Int> = bracket.maiaElos,
+        shuffleSeats: Boolean = false
     ): List<TournamentPairing> {
         val players = mutableListOf(
             TournamentPlayer("human", humanName, humanElo, isHuman = true)
         )
+
+        val counts = mutableMapOf<Int, Int>()
         maiaElos.forEach { elo ->
-            players.add(TournamentPlayer("maia_$elo", "Maia $elo", elo, isHuman = false))
+            val idx = (counts[elo] ?: 0) + 1
+            counts[elo] = idx
+            val label = if (maiaElos.count { it == elo } > 1) {
+                "Maia $elo #$idx"
+            } else {
+                "Maia $elo"
+            }
+            players.add(TournamentPlayer("maia_${elo}_$idx", label, elo, isHuman = false))
         }
+
+        if (shuffleSeats && players.size > 2) {
+            val human = players.first()
+            val rest = players.drop(1).shuffled(Random(System.nanoTime()))
+            players.clear()
+            players.add(human)
+            players.addAll(rest)
+        }
+
         if (players.size % 2 != 0) {
             players.add(TournamentPlayer("bye", "BYE", 0, isHuman = false))
         }
@@ -51,12 +104,40 @@ object TournamentController {
                 val p2 = rotation[n - 1 - i]
                 if (p1.id != "bye" && p2.id != "bye") {
                     val (w, b) = if (r % 2 == 0) p1 to p2 else p2 to p1
-                    pairings.add(TournamentPairing(round = r + 1, white = w, black = b))
+                    val roundNum = r + 1
+                    pairings.add(
+                        TournamentPairing(
+                            id = "r${roundNum}_${w.id}_${b.id}_$i",
+                            round = roundNum,
+                            white = w,
+                            black = b
+                        )
+                    )
                 }
             }
             val last = rotation.removeAt(n - 1)
             rotation.add(1, last)
         }
+
+        // In mirror brackets, add a showcase mirror match in the final round if none exists.
+        if (bracket.allowMirrorMatches && pairings.none { it.white.elo == it.black.elo && !it.white.isHuman && !it.black.isHuman }) {
+            val clones = players.filter { !it.isHuman && it.id != "bye" }
+                .groupBy { it.elo }
+                .values
+                .firstOrNull { it.size >= 2 }
+            if (clones != null) {
+                val lastRound = (pairings.maxOfOrNull { it.round } ?: 1) + 1
+                pairings.add(
+                    TournamentPairing(
+                        id = "mirror_${lastRound}_${clones[0].id}_${clones[1].id}",
+                        round = lastRound,
+                        white = clones[0],
+                        black = clones[1]
+                    )
+                )
+            }
+        }
+
         return pairings
     }
 
@@ -101,6 +182,9 @@ object TournamentController {
                     played = played[player.id] ?: 0
                 )
             }
-            .sortedWith(compareByDescending<TournamentStanding> { it.points }.thenByDescending { it.player.elo })
+            .sortedWith(
+                compareByDescending<TournamentStanding> { it.points }
+                    .thenByDescending { it.player.elo }
+            )
     }
 }
