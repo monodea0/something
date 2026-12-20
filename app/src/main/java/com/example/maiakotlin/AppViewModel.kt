@@ -3,6 +3,7 @@ package com.example.maiakotlin
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,10 +19,10 @@ import com.example.maiakotlin.chess.PlayerSide
 import com.example.maiakotlin.chess.Square
 import com.example.maiakotlin.chess.TimePreset
 import com.example.maiakotlin.engine.ImportedModelInfo
-import com.example.maiakotlin.engine.MaiaEncoding
 import com.example.maiakotlin.engine.MaiaEngine
 import com.example.maiakotlin.engine.MaiaModelKind
 import com.example.maiakotlin.engine.MaiaModelStorage
+import com.example.maiakotlin.engine.MaiaPersonality
 import com.example.maiakotlin.engine.MaiaPlaySettings
 import com.example.maiakotlin.rating.Glicko2
 import com.example.maiakotlin.rating.RatingPoint
@@ -56,6 +57,7 @@ data class AppUiState(
     val sideChoice: PlayerSide = PlayerSide.White,
     val selectedTime: TimePreset = TimePreset.Rapid10_0,
     val timePreset: TimePreset = TimePreset.Rapid10_0,
+    val maiaPersonality: MaiaPersonality = MaiaPersonality.STEADY,
     val board: BoardState = BoardState.initial(),
     val viewedPly: Int = 0,
     val selectedSquare: Square? = null,
@@ -101,6 +103,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     private var clockJob: Job? = null
+    private var gameGeneration: Long = 0L
 
     init {
         startClockLoop()
@@ -210,6 +213,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             sideChoice = defaultSide,
             selectedTime = defaultTime,
             timePreset = defaultTime,
+            maiaPersonality = MaiaPersonality.STEADY,
             board = freshBoard,
             viewedPly = freshBoard.ply,
             playerIsWhite = true,
@@ -258,6 +262,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSideChoice(side: PlayerSide) {
         uiState = uiState.copy(preferredSide = side, sideChoice = side)
+    }
+
+    fun setMaiaPersonality(personality: MaiaPersonality) {
+        uiState = uiState.copy(maiaPersonality = personality)
     }
 
     fun selectTimePreset(preset: TimePreset) {
@@ -309,6 +317,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startNewGame() {
+        gameGeneration++
         val chosenSide = uiState.sideChoice
         val side = when (chosenSide) {
             PlayerSide.White -> true
@@ -319,6 +328,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val preset = uiState.timePreset
         val isUnlimited = preset.initialMillis <= 0L
         val startsWithMaia = !side
+        val personality = uiState.maiaPersonality
+        val initialBanner = if (startsWithMaia) {
+            personality.statusLabel(fullMoveNumber = 1, maiaRemainingMs = preset.initialMillis)
+        } else {
+            "Your turn"
+        }
 
         uiState = uiState.copy(
             board = fresh,
@@ -326,6 +341,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             selectedSquare = null,
             premoveFrom = null,
             premoveTo = null,
+            pendingPromotion = null,
             takebacksUsed = 0,
             rated = if (isUnlimited) false else uiState.rated,
             ladderEnabled = if (isUnlimited) false else uiState.ladderEnabled,
@@ -334,10 +350,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             gameActive = true,
             gameResult = null,
             isMaiaThinking = startsWithMaia,
-            statusBanner = if (startsWithMaia) "Maia is thinking..." else "Your turn",
+            statusBanner = initialBanner,
             whiteTimeMillis = preset.initialMillis,
             blackTimeMillis = preset.initialMillis
         )
+        startClockLoop()
         persistActiveGame()
 
         if (startsWithMaia) {
@@ -413,6 +430,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val withIncrement = applyClockIncrement(wasWhiteMove = uiState.playerIsWhite)
+        val personality = uiState.maiaPersonality
+        val fen = moved.toFen()
+        val moveNum = personality.samplingForFen(fen).fullMoveNumber
+        val maiaRemaining = if (uiState.playerIsWhite) withIncrement.second else withIncrement.first
 
         uiState = uiState.copy(
             board = moved,
@@ -422,7 +443,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             premoveTo = null,
             whiteTimeMillis = withIncrement.first,
             blackTimeMillis = withIncrement.second,
-            statusBanner = "Maia is thinking..."
+            statusBanner = personality.statusLabel(moveNum, maiaRemaining)
         )
         persistActiveGame()
 
@@ -451,6 +472,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             fenHistory = hist.take(targetIdx + 1),
             ply = targetIdx
         )
+        gameGeneration++
         uiState = uiState.copy(
             board = reverted,
             viewedPly = reverted.ply,
@@ -464,43 +486,75 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun triggerMaiaReply() {
-        viewModelScope.launch {
-            uiState = uiState.copy(isMaiaThinking = true, statusBanner = "Maia is thinking...")
-            delay(250)
+        val expectedGeneration = gameGeneration
+        val personality = uiState.maiaPersonality
 
-            val currentBoard = uiState.board
-            val legalMoves = ChessRules.generateLegalMoves(currentBoard)
+        viewModelScope.launch {
+            val startBoard = uiState.board
+            val startFen = startBoard.toFen()
+            val samplingInfo = personality.samplingForFen(startFen)
+            val maiaRemainingStart = if (uiState.playerIsWhite) uiState.blackTimeMillis else uiState.whiteTimeMillis
+
+            uiState = uiState.copy(
+                isMaiaThinking = true,
+                statusBanner = personality.statusLabel(samplingInfo.fullMoveNumber, maiaRemainingStart)
+            )
+
+            val inferenceStartMs = SystemClock.elapsedRealtime()
+            val legalMoves = ChessRules.generateLegalMoves(startBoard)
             if (legalMoves.isEmpty()) {
-                concludeGame(
-                    if (uiState.playerIsWhite) GameResult.WhiteWins else GameResult.BlackWins,
-                    "Maia has no legal moves"
-                )
+                if (expectedGeneration == gameGeneration && uiState.gameActive) {
+                    concludeGame(
+                        if (uiState.playerIsWhite) GameResult.WhiteWins else GameResult.BlackWins,
+                        "Maia has no legal moves"
+                    )
+                }
                 return@launch
             }
 
             if (!maiaEngine.isLoaded) {
-                uiState = uiState.copy(
-                    isMaiaThinking = false,
-                    statusBanner = "Import a Maia .onnx model in Settings to play"
-                )
+                if (expectedGeneration == gameGeneration) {
+                    uiState = uiState.copy(
+                        isMaiaThinking = false,
+                        statusBanner = "Import a Maia .onnx model in Settings to play"
+                    )
+                }
                 return@launch
             }
 
             val uciMap = legalMoves.associateBy { move -> move.toUci() }
-            val fen = currentBoard.toFen()
-            val resolved = maiaPlaySettings.forFen(fen)
-            val result = maiaEngine.predict(
-                positions = listOf(fen),
-                selfElo = uiState.importedModel?.fixedElo ?: uiState.targetElo,
-                opponentElo = uiState.playerRating.toInt()
+            val resolved = maiaPlaySettings.forFen(startFen)
+            val prediction = runCatching {
+                maiaEngine.predict(
+                    positions = listOf(startFen),
+                    selfElo = uiState.importedModel?.fixedElo ?: uiState.targetElo,
+                    opponentElo = uiState.playerRating.toInt()
+                )
+            }.getOrElse { err ->
+                if (expectedGeneration == gameGeneration) {
+                    uiState = uiState.copy(
+                        isMaiaThinking = false,
+                        statusBanner = "Maia error: ${err.message ?: "inference failed"}"
+                    )
+                }
+                return@launch
+            }
+
+            if (expectedGeneration != gameGeneration || !uiState.gameActive || uiState.gameResult != null) {
+                return@launch
+            }
+
+            val logits = prediction.moveLogits
+            val chosenUci = personality.sampleMove(
+                legalMoves = uciMap.keys.toList(),
+                logitForMove = { uci ->
+                    val idx = moveIndexForUci(uci, blackToMove = !startBoard.isWhiteTurn)
+                    if (idx in logits.indices) logits[idx].toDouble() else Double.NEGATIVE_INFINITY
+                },
+                tieBreakKey = { it },
+                fen = startFen
             )
-            val chosenUci = MaiaEncoding.sampleLegalMove(
-                legalUciMoves = uciMap.keys.toList(),
-                blackToMove = !currentBoard.isWhiteTurn,
-                logits = result.moveLogits,
-                temperature = resolved.temperature.toDouble(),
-                topP = resolved.topP.toDouble()
-            )
+
             val chosenMove = uciMap[chosenUci] ?: run {
                 uiState = uiState.copy(
                     isMaiaThinking = false,
@@ -509,6 +563,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
+            // Human-like pacing: deduct actual ONNX inference duration from target delay.
+            val preset = uiState.timePreset
+            val baseSeconds = if (preset.initialMillis > 0L) (preset.initialMillis / 1000L).toInt() else null
+            val incrementSeconds = (preset.incrementMillis / 1000L).toInt()
+            val targetDelayMs = personality.sampleTargetDelayMs(
+                baseSeconds = baseSeconds,
+                incrementSeconds = incrementSeconds,
+                fullMoveNumber = samplingInfo.fullMoveNumber
+            )
+            val remainingPauseMs = personality.remainingPauseMs(inferenceStartMs, targetDelayMs)
+            if (remainingPauseMs > 0L) {
+                delay(remainingPauseMs)
+            }
+
+            if (expectedGeneration != gameGeneration || !uiState.gameActive || uiState.gameResult != null) {
+                return@launch
+            }
+
+            val currentBoard = uiState.board
             val moved = currentBoard.tryApplyMove(
                 chosenMove.from,
                 chosenMove.to,
@@ -550,12 +623,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val preMoveApplied = moved.tryApplyMove(queuedFrom, queuedTo, PieceRole.Queen)
                 if (preMoveApplied != null) {
                     val incAfter = applyClockIncrement(wasWhiteMove = uiState.playerIsWhite)
+                    val nextFen = preMoveApplied.toFen()
+                    val nextMoveNum = personality.samplingForFen(nextFen).fullMoveNumber
+                    val maiaRemaining = if (uiState.playerIsWhite) incAfter.second else incAfter.first
                     uiState = uiState.copy(
                         board = preMoveApplied,
                         viewedPly = preMoveApplied.ply,
                         whiteTimeMillis = incAfter.first,
                         blackTimeMillis = incAfter.second,
-                        statusBanner = "Maia is thinking..."
+                        statusBanner = personality.statusLabel(nextMoveNum, maiaRemaining)
                     )
                     persistActiveGame()
                     val afterPreStatus = ChessRules.evaluateStatus(preMoveApplied)
@@ -574,6 +650,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun moveIndexForUci(uci: String, blackToMove: Boolean): Int {
+        val normalized = if (blackToMove) mirrorUci(uci) else uci
+        if (normalized.length == 5) {
+            val fromFile = (normalized[0] - 'a').coerceIn(0, 7)
+            val toFile = (normalized[2] - 'a').coerceIn(0, 7)
+            val promo = when (normalized[4].lowercaseChar()) {
+                'q' -> 0
+                'r' -> 1
+                'b' -> 2
+                'n' -> 3
+                else -> 0
+            }
+            return 4096 + ((fromFile * 8 + toFile) * 4 + promo)
+        }
+        val fromSq = squareIndex(normalized.take(2))
+        val toSq = squareIndex(normalized.drop(2).take(2))
+        return fromSq * 64 + toSq
+    }
+
+    private fun mirrorUci(uci: String): String {
+        fun mirrorSquare(sq: String): String {
+            val file = sq[0]
+            val rank = sq[1].digitToIntOrNull() ?: 1
+            return "$file${9 - rank}"
+        }
+        val promo = if (uci.length == 5) uci[4].toString() else ""
+        return "${mirrorSquare(uci.take(2))}${mirrorSquare(uci.drop(2).take(2))}$promo"
+    }
+
+    private fun squareIndex(sq: String): Int {
+        val file = (sq[0] - 'a').coerceIn(0, 7)
+        val rank = ((sq[1].digitToIntOrNull() ?: 1) - 1).coerceIn(0, 7)
+        return rank * 8 + file
+    }
 
     fun selectPromotion(role: PieceRole) {
         val pending = uiState.pendingPromotion ?: return
@@ -582,6 +692,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val withIncrement = applyClockIncrement(wasWhiteMove = uiState.playerIsWhite)
+        val personality = uiState.maiaPersonality
+        val moveNum = personality.samplingForFen(moved.toFen()).fullMoveNumber
+        val maiaRemaining = if (uiState.playerIsWhite) withIncrement.second else withIncrement.first
         uiState = uiState.copy(
             board = moved,
             viewedPly = moved.ply,
@@ -591,7 +704,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             premoveTo = null,
             whiteTimeMillis = withIncrement.first,
             blackTimeMillis = withIncrement.second,
-            statusBanner = "Maia is thinking..."
+            statusBanner = personality.statusLabel(moveNum, maiaRemaining)
         )
         persistActiveGame()
         val status = ChessRules.evaluateStatus(moved)
@@ -663,6 +776,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resignGame() {
         if (!uiState.gameActive || uiState.gameResult != null) return
+        gameGeneration++
         val result = if (uiState.playerIsWhite) GameResult.BlackWins else GameResult.WhiteWins
         concludeGame(result, "Resigned")
     }
@@ -673,6 +787,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun concludeGame(result: GameResult, reason: String) {
+        gameGeneration++
         clockJob?.cancel()
         val scoreForPlayer = when (result) {
             GameResult.WhiteWins -> if (uiState.playerIsWhite) 1.0 else 0.0
@@ -824,6 +939,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        gameGeneration++
         clockJob?.cancel()
         runBlocking { maiaEngine.close() }
     }
