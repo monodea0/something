@@ -73,6 +73,7 @@ fun HomeScreen(
     val pieceRevision = BoardThemePrefs.pieceRevision
 
     var localModeOverride by remember { mutableStateOf<PlayMode?>(null) }
+    var modeOptionsExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(tournamentMode, state.ladderEnabled) {
         localModeOverride = null
     }
@@ -81,6 +82,9 @@ fun HomeScreen(
         tournamentMode -> PlayMode.Tournament
         state.ladderEnabled -> PlayMode.Rated
         else -> PlayMode.Unrated
+    }
+    LaunchedEffect(activeMode) {
+        modeOptionsExpanded = false
     }
 
     var localBracket by remember(tournamentBracket) { mutableStateOf(tournamentBracket) }
@@ -156,46 +160,70 @@ fun HomeScreen(
                 )
             }
 
-            // Unified 3-way segmented control
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(PillSurface)
-                    .border(1.dp, PillBorder, RoundedCornerShape(22.dp))
-                    .padding(3.dp)
-            ) {
-                PlayMode.entries.forEach { mode ->
-                    val selected = activeMode == mode
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(19.dp))
-                            .background(if (selected) ActiveAmberBg else Color.Transparent)
-                            .border(
-                                width = if (selected) 1.dp else 0.dp,
-                                color = if (selected) ActiveAmber else Color.Transparent,
-                                shape = RoundedCornerShape(19.dp)
+            AnimatedVisibility(visible = !modeOptionsExpanded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(PillSurface)
+                        .border(1.dp, PillBorder, RoundedCornerShape(22.dp))
+                        .clickable { modeOptionsExpanded = true }
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = activeMode.label,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ActiveAmber
+                    )
+                    Text(
+                        text = "Change",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextMuted
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = modeOptionsExpanded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(PillSurface)
+                        .border(1.dp, PillBorder, RoundedCornerShape(22.dp))
+                        .padding(3.dp)
+                ) {
+                    PlayMode.entries.filterNot { it == activeMode }.forEach { mode ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(19.dp))
+                                .background(Color.Transparent)
+                                .clickable {
+                                    localModeOverride = mode
+                                    modeOptionsExpanded = false
+                                    when (mode) {
+                                        PlayMode.Rated -> onLadderToggled(true)
+                                        PlayMode.Unrated -> onLadderToggled(false)
+                                        PlayMode.Tournament -> onLadderToggled(false)
+                                    }
+                                    onPlayModeChanged(mode)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.label,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextMuted
                             )
-                            .clickable {
-                                localModeOverride = mode
-                                when (mode) {
-                                    PlayMode.Rated -> onLadderToggled(true)
-                                    PlayMode.Unrated -> onLadderToggled(false)
-                                    PlayMode.Tournament -> onLadderToggled(false)
-                                }
-                                onPlayModeChanged(mode)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = mode.label,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) ActiveAmber else TextMuted
-                        )
+                        }
                     }
                 }
             }

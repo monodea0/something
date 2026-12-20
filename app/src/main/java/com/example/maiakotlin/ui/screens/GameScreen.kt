@@ -1,10 +1,14 @@
 package com.example.maiakotlin.ui.screens
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -18,16 +22,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
+import com.example.maiakotlin.ClockState
 import com.example.maiakotlin.UserPrefs
 import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
+import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
@@ -45,16 +54,26 @@ fun GameScreen(
     onNavigateHome: () -> Unit
 ) {
     val context = LocalContext.current
+    var avatarBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(Unit) {
         BoardThemePrefs.init(context)
         UserPrefs.init(context)
+        val avatarFile = File(context.filesDir, "dea_avatar.jpg")
+        avatarBitmap = if (avatarFile.exists() && avatarFile.length() > 0L) {
+            BitmapFactory.decodeFile(avatarFile.absolutePath)?.asImageBitmap()
+        } else {
+            null
+        }
     }
 
     val username = UserPrefs.username
     val boardTheme = BoardThemePrefs.currentTheme
     val pieceRevision = BoardThemePrefs.pieceRevision
+    val displayedBoard = remember(state.board.fenHistory, state.viewedPly, state.board) {
+        state.board.fenHistory.getOrNull(state.viewedPly)?.let { BoardState.fromFen(it) } ?: state.board
+    }
 
-    val humanIsWhite = state.sideChoice == PlayerSide.White
+    val humanIsWhite = state.playerIsWhite
     val flipped = state.boardFlipped || !humanIsWhite
 
     val topIsWhite = flipped
@@ -68,10 +87,22 @@ fun GameScreen(
 
     val topActive = state.board.isWhiteTurn == topIsWhite
     val bottomActive = state.board.isWhiteTurn == bottomIsWhite
-
-    val material = remember(state.board) { computeMaterialSummary(state.board) }
-    val topMaterialText = formatSideMaterial(isWhite = topIsWhite, summary = material)
-    val bottomMaterialText = formatSideMaterial(isWhite = bottomIsWhite, summary = material)
+    val topCaptured = remember(state.board.fenHistory, state.viewedPly, topIsWhite) {
+        computeCapturedPieces(state.board.fenHistory, state.viewedPly, topIsWhite)
+    }
+    val bottomCaptured = remember(state.board.fenHistory, state.viewedPly, bottomIsWhite) {
+        computeCapturedPieces(state.board.fenHistory, state.viewedPly, bottomIsWhite)
+    }
+    val topTime = if (state.timePreset.initialMillis <= 0L) {
+        "∞"
+    } else {
+        ClockState.formatClockMillis(if (topIsWhite) state.whiteTimeMillis else state.blackTimeMillis)
+    }
+    val bottomTime = if (state.timePreset.initialMillis <= 0L) {
+        "∞"
+    } else {
+        ClockState.formatClockMillis(if (bottomIsWhite) state.whiteTimeMillis else state.blackTimeMillis)
+    }
 
     Column(
         modifier = Modifier
@@ -116,9 +147,11 @@ fun GameScreen(
         FloatingPlayerClockRow(
             name = topName,
             rating = topRating,
-            materialDiff = topMaterialText,
-            timeLabel = null,
-            isActive = topActive
+            capturedPieces = topCaptured,
+            avatarBitmap = if (topIsWhite == humanIsWhite) avatarBitmap else null,
+            timeLabel = topTime,
+            isActive = topActive,
+            isUnlimited = state.timePreset.initialMillis <= 0L
         )
 
         Box(
@@ -127,8 +160,8 @@ fun GameScreen(
                 .aspectRatio(1f)
         ) {
             GameBoardGrid(
-                board = state.board,
-                selectedSquare = state.selectedSquare,
+                board = displayedBoard,
+                selectedSquare = state.selectedSquare.takeIf { state.viewedPly == state.board.ply },
                 flipped = flipped,
                 lightSquare = boardTheme.lightTileColor,
                 darkSquare = boardTheme.darkTileColor,
@@ -141,12 +174,20 @@ fun GameScreen(
         FloatingPlayerClockRow(
             name = bottomName,
             rating = bottomRating,
-            materialDiff = bottomMaterialText,
-            timeLabel = null,
-            isActive = bottomActive
+            capturedPieces = bottomCaptured,
+            avatarBitmap = if (bottomIsWhite == humanIsWhite) avatarBitmap else null,
+            timeLabel = bottomTime,
+            isActive = bottomActive,
+            isUnlimited = state.timePreset.initialMillis <= 0L
         )
 
         Spacer(modifier = Modifier.weight(1f))
+
+        MoveHistoryStrip(
+            moves = state.board.moveHistory,
+            viewedPly = state.viewedPly,
+            onStepPly = onStepPly
+        )
 
         Row(
             modifier = Modifier
@@ -156,11 +197,25 @@ fun GameScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { onStepPly(-1) }) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Previous move", tint = TextPrimary)
+            IconButton(
+                enabled = state.viewedPly > 0,
+                onClick = { onStepPly(-1) }
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Previous move",
+                    tint = if (state.viewedPly > 0) TextPrimary else TextMuted
+                )
             }
-            IconButton(onClick = { onStepPly(1) }) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Next move", tint = TextPrimary)
+            IconButton(
+                enabled = state.viewedPly < state.board.ply,
+                onClick = { onStepPly(1) }
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = "Next move",
+                    tint = if (state.viewedPly < state.board.ply) TextPrimary else TextMuted
+                )
             }
             IconButton(onClick = onTakeback) {
                 Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Takeback", tint = TextPrimary)
@@ -269,78 +324,166 @@ private fun gamePieceUnicode(piece: ChessPiece): String = when (piece.role) {
 private fun FloatingPlayerClockRow(
     name: String,
     rating: Int,
-    materialDiff: String?,
-    timeLabel: String?,
-    isActive: Boolean
+    capturedPieces: List<ChessPiece>,
+    avatarBitmap: ImageBitmap?,
+    timeLabel: String,
+    isActive: Boolean,
+    isUnlimited: Boolean
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
         ) {
-            Text(
-                text = name,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
-            )
-            Text(
-                text = "$rating",
-                fontSize = 13.sp,
-                color = TextMuted
-            )
-            if (materialDiff != null) {
-                Text(
-                    text = materialDiff,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ActiveAmber
+            if (avatarBitmap != null) {
+                Image(
+                    bitmap = avatarBitmap,
+                    contentDescription = "$name avatar",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
                 )
+            } else if (name == UserPrefs.username) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(PillSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = name.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ActiveAmber
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        maxLines = 1
+                    )
+                    Text(text = "$rating", fontSize = 13.sp, color = TextMuted)
+                }
+                if (capturedPieces.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        capturedPieces.forEach { piece ->
+                            Text(
+                                text = gamePieceUnicode(piece),
+                                fontSize = 14.sp,
+                                color = ActiveAmber,
+                                modifier = Modifier.padding(end = 1.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        if (timeLabel != null) {
-            Text(
-                text = timeLabel,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isActive) ActiveAmber else TextPrimary
-            )
+        Text(
+            text = timeLabel,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isActive && !isUnlimited) ActiveAmber else TextPrimary
+        )
+    }
+}
+
+@Composable
+private fun MoveHistoryStrip(
+    moves: List<String>,
+    viewedPly: Int,
+    onStepPly: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(PillSurface)
+            .border(1.dp, PillBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = "MOVES",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = TextMuted
+        )
+        if (moves.isEmpty()) {
+            Text(text = "No moves yet", fontSize = 13.sp, color = TextMuted)
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                moves.forEachIndexed { index, move ->
+                    val ply = index + 1
+                    val moveLabel = if (index % 2 == 0) {
+                        "${index / 2 + 1}. $move"
+                    } else {
+                        "${index / 2 + 1}... $move"
+                    }
+                    val selected = viewedPly == ply
+                    Text(
+                        text = moveLabel,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) ActiveAmber else TextPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) ActiveAmberBg else Color.Transparent)
+                            .clickable { onStepPly(ply - viewedPly) }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                }
+            }
         }
     }
 }
 
-private data class MaterialSummary(
-    val whiteScore: Int,
-    val blackScore: Int
-)
-
-private fun computeMaterialSummary(board: BoardState): MaterialSummary {
-    var white = 0
-    var black = 0
-    for (rank in 0..7) {
-        for (file in 0..7) {
-            val p = board.pieceAt(Square(file, rank)) ?: continue
-            val value = when (p.role) {
-                PieceRole.Queen -> 9
-                PieceRole.Rook -> 5
-                PieceRole.Bishop, PieceRole.Knight -> 3
-                PieceRole.Pawn -> 1
-                PieceRole.King -> 0
+private fun computeCapturedPieces(
+    fenHistory: List<String>,
+    viewedPly: Int,
+    capturerIsWhite: Boolean
+): List<ChessPiece> {
+    val captured = mutableListOf<ChessPiece>()
+    val lastPosition = viewedPly.coerceAtMost(fenHistory.lastIndex)
+    for (ply in 1..lastPosition) {
+        val before = BoardState.fromFen(fenHistory[ply - 1])
+        val after = BoardState.fromFen(fenHistory[ply])
+        before.pieces.forEach { (square, piece) ->
+            if (before.isWhiteTurn == capturerIsWhite &&
+                piece.isWhite != capturerIsWhite &&
+                after.pieceAt(square) != piece
+            ) {
+                captured.add(piece)
             }
-            if (p.isWhite) white += value else black += value
         }
     }
-    return MaterialSummary(white, black)
-}
-
-private fun formatSideMaterial(isWhite: Boolean, summary: MaterialSummary): String? {
-    val diff = if (isWhite) summary.whiteScore - summary.blackScore else summary.blackScore - summary.whiteScore
-    return if (diff > 0) "+$diff" else null
+    return captured.sortedByDescending { piece ->
+        when (piece.role) {
+            PieceRole.Queen -> 9
+            PieceRole.Rook -> 5
+            PieceRole.Bishop, PieceRole.Knight -> 3
+            PieceRole.Pawn -> 1
+            PieceRole.King -> 0
+        }
+    }
 }
