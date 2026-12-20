@@ -136,48 +136,48 @@ fun HomeScreen(
             .padding(top = 24.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Maia",
-                        fontSize = 34.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        letterSpacing = (-1).sp
-                    )
-                    Text(
-                        text = when (activeMode) {
-                            PlayMode.Rated -> "Glicko-2 • ${state.playerRating.roundToInt()}"
-                            PlayMode.Unrated -> "Custom • ${state.targetElo}"
-                            PlayMode.Tournament -> "${localBracket.title} • ${localBracket.subtitle}"
-                        },
-                        fontSize = 13.sp,
-                        color = TextMuted
-                    )
-                }
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Maia",
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    letterSpacing = (-1).sp
+                )
+                Text(
+                    text = when (activeMode) {
+                        PlayMode.Rated -> "Glicko-2 • ${state.playerRating.roundToInt()}"
+                        PlayMode.Unrated -> "Custom • ${state.targetElo}"
+                        PlayMode.Tournament -> "${localBracket.title} • ${localBracket.subtitle}"
+                    },
+                    fontSize = 13.sp,
+                    color = TextMuted
+                )
             }
 
+            // Unified 3-way segmented control
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(PillSurface)
+                    .border(1.dp, PillBorder, RoundedCornerShape(22.dp))
+                    .padding(3.dp)
             ) {
                 PlayMode.entries.forEach { mode ->
                     val selected = activeMode == mode
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) ActiveAmberBg else PillSurface)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(19.dp))
+                            .background(if (selected) ActiveAmberBg else Color.Transparent)
                             .border(
-                                width = 1.dp,
-                                color = if (selected) ActiveAmber else PillBorder,
-                                shape = RoundedCornerShape(18.dp)
+                                width = if (selected) 1.dp else 0.dp,
+                                color = if (selected) ActiveAmber else Color.Transparent,
+                                shape = RoundedCornerShape(19.dp)
                             )
                             .clickable {
                                 localModeOverride = mode
@@ -193,8 +193,8 @@ fun HomeScreen(
                         Text(
                             text = mode.label,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) ActiveAmber else TextPrimary
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) ActiveAmber else TextMuted
                         )
                     }
                 }
@@ -443,6 +443,12 @@ fun HomeScreen(
                     )
                     onTournamentBracketChanged(chosen)
                 },
+                onSimulateAi = {
+                    localPairings = TournamentController.simulateAiMatches(
+                        pairings = localPairings,
+                        overwriteExisting = true
+                    )
+                },
                 onReset = {
                     localPairings = TournamentController.createRoundRobin(
                         humanElo = state.playerRating.roundToInt(),
@@ -546,6 +552,7 @@ private fun TournamentScheduleSection(
     bracket: TournamentBracket,
     pairings: List<TournamentPairing>,
     onSelectBracket: (TournamentBracket) -> Unit,
+    onSimulateAi: () -> Unit,
     onReset: () -> Unit,
     onSetResult: (String, String) -> Unit,
     onPlayPairing: (TournamentPairing) -> Unit,
@@ -572,21 +579,40 @@ private fun TournamentScheduleSection(
                 color = TextMuted,
                 letterSpacing = 1.6.sp
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { onReset() }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "New draw",
-                    tint = ActiveAmber,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text("Redraw", fontSize = 12.sp, color = ActiveAmber, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ActiveAmberBg)
+                        .clickable { onSimulateAi() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Simulate AI matches",
+                        tint = ActiveAmber,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text("Sim AI", fontSize = 12.sp, color = ActiveAmber, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onReset() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "New draw",
+                        tint = ActiveAmber,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text("Redraw", fontSize = 12.sp, color = ActiveAmber, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
