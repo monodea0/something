@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,6 +51,7 @@ fun ChessBoardView(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
+            .clipToBounds()
     ) {
         for (row in 0..7) {
             val rank = if (flipped) row else 7 - row
@@ -65,6 +67,7 @@ fun ChessBoardView(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .clipToBounds()
                             .background(
                                 when {
                                     isSelected -> highlight
@@ -84,7 +87,7 @@ fun ChessBoardView(
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(0.dp)
+                                        .padding(2.dp)
                                 )
                             } else {
                                 Text(
