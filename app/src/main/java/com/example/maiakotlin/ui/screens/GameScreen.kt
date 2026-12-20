@@ -1,40 +1,35 @@
 package com.example.maiakotlin.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.example.maiakotlin.AppUiState
-import com.example.maiakotlin.chess.BoardState
-import com.example.maiakotlin.chess.ChessPiece
-import com.example.maiakotlin.chess.PieceRole
-import com.example.maiakotlin.chess.Square
-import com.example.maiakotlin.ui.components.ChessBoardView
-import com.example.maiakotlin.ui.theme.BoardThemePrefs
+import com.example.maiakotlin.UserPrefs
+import com.example.maiakotlin.chess.*
+import com.example.maiakotlin.ui.theme.*
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GameScreen(
     state: AppUiState,
@@ -44,264 +39,280 @@ fun GameScreen(
     onOfferDraw: () -> Unit,
     onFlipBoard: () -> Unit,
     onRematch: () -> Unit,
-    onTakeback: () -> Unit = {},
-    onSelectPromotion: (PieceRole) -> Unit = {},
-    onDismissPromotion: () -> Unit = {},
+    onTakeback: () -> Unit,
+    onSelectPromotion: (PieceRole) -> Unit,
+    onDismissPromotion: () -> Unit,
     onNavigateHome: () -> Unit
 ) {
-    val displayedBoard = if (state.viewedPly == state.board.ply) {
-        state.board
-    } else {
-        val fen = state.board.fenHistory.getOrElse(state.viewedPly) { state.board.toFen() }
-        BoardState.fromFen(fen)
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        BoardThemePrefs.init(context)
+        UserPrefs.init(context)
     }
 
-    val topIsWhite = state.boardFlipped
-    val topLabel = if (topIsWhite) "You" else "Maia (${state.targetElo})"
-    val bottomLabel = if (topIsWhite) "Maia (${state.targetElo})" else "You"
-    val topMillis = if (topIsWhite) state.whiteTimeMillis else state.blackTimeMillis
-    val bottomMillis = if (topIsWhite) state.blackTimeMillis else state.whiteTimeMillis
-    val topActive = state.gameActive && state.gameResult == null && state.board.whiteToMove == topIsWhite
-    val bottomActive = state.gameActive && state.gameResult == null && state.board.whiteToMove != topIsWhite
+    val username = UserPrefs.username
+    val boardTheme = BoardThemePrefs.currentTheme
+    val pieceRevision = BoardThemePrefs.pieceRevision
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Maia ${state.targetElo}") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateHome) {
-                        Icon(Icons.Default.Home, contentDescription = "Home")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onFlipBoard) {
-                        Icon(Icons.Default.SwapVert, contentDescription = "Flip board")
-                    }
-                    IconButton(onClick = onOfferDraw, enabled = state.gameResult == null) {
-                        Icon(Icons.Default.Handshake, contentDescription = "Offer draw")
-                    }
-                    IconButton(onClick = onResign, enabled = state.gameResult == null) {
-                        Icon(Icons.Default.Flag, contentDescription = "Resign")
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        Column(
+    val humanIsWhite = state.playerSide == PlayerSide.White
+    val flipped = state.boardFlipped || !humanIsWhite
+
+    val topIsWhite = flipped
+    val bottomIsWhite = !flipped
+
+    val topName = if (topIsWhite == humanIsWhite) username else "Maia (${state.targetElo})"
+    val bottomName = if (bottomIsWhite == humanIsWhite) username else "Maia (${state.targetElo})"
+
+    val topRating = if (topIsWhite == humanIsWhite) state.playerRating.roundToInt() else state.targetElo
+    val bottomRating = if (bottomIsWhite == humanIsWhite) state.playerRating.roundToInt() else state.targetElo
+
+    val topClockMs = if (topIsWhite) state.whiteTimeMs else state.blackTimeMs
+    val bottomClockMs = if (bottomIsWhite) state.whiteTimeMs else state.blackTimeMs
+
+    val topActive = state.board.isWhiteTurn == topIsWhite
+    val bottomActive = state.board.isWhiteTurn == bottomIsWhite
+
+    val material = remember(state.board) { computeMaterialSummary(state.board) }
+    val topMaterialText = formatSideMaterial(isWhite = topIsWhite, summary = material)
+    val bottomMaterialText = formatSideMaterial(isWhite = bottomIsWhite, summary = material)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .statusBarsPadding()
+    ) {
+        // Top bar
+        Row(
             modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Live move strip
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(state.board.moveHistory) { idx, move ->
-                    val active = idx == state.viewedPly - 1
-                    Text(
-                        text = "${idx / 2 + 1}.${if (idx % 2 == 1) ".." else ""} $move",
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconButton(onClick = onNavigateHome) {
+                    Icon(Icons.Rounded.Home, contentDescription = "Home", tint = TextPrimary)
                 }
+                Text(
+                    text = "Maia ${state.targetElo}",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
             }
 
-            // Top player + clock
-            ClockPlayerRow(
-                label = topLabel,
-                millis = topMillis,
-                isUnlimited = state.timePreset.initialMillis <= 0L,
-                isActive = topActive,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconButton(onClick = onFlipBoard) {
+                    Icon(Icons.Rounded.SwapVert, contentDescription = "Flip board", tint = TextPrimary)
+                }
+                IconButton(onClick = onOfferDraw) {
+                    Icon(Icons.Rounded.Handshake, contentDescription = "Offer draw", tint = TextPrimary)
+                }
+                IconButton(onClick = onResign) {
+                    Icon(Icons.Rounded.Flag, contentDescription = "Resign", tint = TextPrimary)
+                }
+            }
+        }
 
-            // Edge-to-edge full-width board
-            ChessBoardView(
-                board = displayedBoard,
-                flipped = state.boardFlipped,
+        Spacer(modifier = Modifier.weight(1f))
+
+        // Top player + floating clock (no card/box wrapper)
+        FloatingPlayerClockRow(
+            name = topName,
+            rating = topRating,
+            materialDiff = topMaterialText,
+            timeMs = topClockMs,
+            isActive = topActive
+        )
+
+        // Edge-to-edge board (zero outer horizontal padding)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        ) {
+            BoardCanvas(
+                board = state.board,
                 selectedSquare = state.selectedSquare,
-                onSquareTap = onSquareTap,
-                modifier = Modifier.fillMaxWidth()
+                legalTargets = state.legalTargets,
+                lastMove = state.lastMove,
+                flipped = flipped,
+                lightSquare = boardTheme.lightTileColor,
+                darkSquare = boardTheme.darkTileColor,
+                pieceSetName = boardTheme.pieceSetName,
+                pieceRevision = pieceRevision,
+                onSquareTap = onSquareTap
             )
+        }
 
-            // Bottom player + clock
-            ClockPlayerRow(
-                label = bottomLabel,
-                millis = bottomMillis,
-                isUnlimited = state.timePreset.initialMillis <= 0L,
-                isActive = bottomActive,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
+        // Bottom player + floating clock (no card/box wrapper)
+        FloatingPlayerClockRow(
+            name = bottomName,
+            rating = bottomRating,
+            materialDiff = bottomMaterialText,
+            timeMs = bottomClockMs,
+            isActive = bottomActive
+        )
 
+        if (state.statusMessage.isNotBlank()) {
             Text(
-                text = state.statusBanner,
+                text = state.statusMessage,
+                fontSize = 13.sp,
+                color = TextMuted,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .padding(horizontal = 12.dp),
-                style = MaterialTheme.typography.bodyMedium
+                    .padding(top = 6.dp)
             )
+        }
 
-            // Bottom bar (Reset button removed; Rematch shown only after game over)
+        if (state.isGameOver) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                IconButton(onClick = { onStepPly(-1) }, enabled = state.viewedPly > 0) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous")
-                }
-                IconButton(onClick = { onStepPly(1) }, enabled = state.viewedPly < state.board.ply) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next")
-                }
-                IconButton(
-                    onClick = onTakeback,
-                    enabled = state.gameActive && state.gameResult == null && !state.isMaiaThinking
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ActiveAmberBg)
+                        .border(1.dp, ActiveAmber, RoundedCornerShape(14.dp))
+                        .clickable { onRematch() }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Undo, contentDescription = "Takeback")
-                }
-                if (state.gameResult != null) {
-                    Button(onClick = onRematch) {
-                        Text("Rematch")
-                    }
+                    Text("Rematch", color = ActiveAmber, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        if (state.pendingPromotion != null) {
-            PromotionDialog(
-                isWhite = state.playerIsWhite,
-                onSelect = onSelectPromotion,
-                onDismiss = onDismissPromotion
-            )
+        Spacer(modifier = Modifier.weight(1f))
+
+        // Bottom navigation / undo bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 28.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { onStepPly(-1) }) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Previous move", tint = TextPrimary)
+            }
+            IconButton(onClick = { onStepPly(1) }) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Next move", tint = TextPrimary)
+            }
+            IconButton(onClick = onTakeback) {
+                Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Takeback", tint = TextPrimary)
+            }
         }
     }
-}
 
-@Composable
-private fun PromotionDialog(
-    isWhite: Boolean,
-    onSelect: (PieceRole) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val theme = BoardThemePrefs.currentTheme
-    val pieceRevision = BoardThemePrefs.pieceRevision
-    val choices = listOf(PieceRole.Queen, PieceRole.Rook, PieceRole.Bishop, PieceRole.Knight)
-
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF1A1714))
-                .border(1.dp, Color(0xFFF5B041), RoundedCornerShape(20.dp))
-                .padding(18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = "Promote pawn",
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-                color = Color(0xFFF4EFEA)
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                choices.forEach { role ->
-                    val piece = ChessPiece(isWhite, role)
-                    val customBitmap = remember(theme.pieceSetName, pieceRevision, piece) {
-                        BoardThemePrefs.customPieceBitmap(context, piece, sizePx = 192)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(62.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF28231E))
-                            .border(1.dp, Color(0xFF3E352D), RoundedCornerShape(14.dp))
-                            .clickable { onSelect(role) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (customBitmap != null) {
-                            Image(
-                                bitmap = customBitmap,
-                                contentDescription = role.name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(4.dp)
-                            )
-                        } else {
-                            Text(
-                                text = when (role) {
-                                    PieceRole.Queen -> if (isWhite) "♕" else "♛"
-                                    PieceRole.Rook -> if (isWhite) "♖" else "♜"
-                                    PieceRole.Bishop -> if (isWhite) "♗" else "♝"
-                                    PieceRole.Knight -> if (isWhite) "♘" else "♞"
-                                    else -> ""
-                                },
-                                fontSize = 34.sp,
-                                color = if (isWhite) Color.White else Color(0xFFE0D7CE)
-                            )
+    if (state.pendingPromotion != null) {
+        AlertDialog(
+            onDismissRequest = onDismissPromotion,
+            containerColor = ObsidianBg,
+            title = { Text("Promote pawn", color = TextPrimary) },
+            text = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(PieceRole.Queen, PieceRole.Rook, PieceRole.Bishop, PieceRole.Knight).forEach { role ->
+                        TextButton(onClick = { onSelectPromotion(role) }) {
+                            Text(role.name, color = ActiveAmber, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-            }
-        }
+            },
+            confirmButton = {}
+        )
     }
 }
 
 @Composable
-private fun ClockPlayerRow(
-    label: String,
-    millis: Long,
-    isUnlimited: Boolean,
-    isActive: Boolean,
-    modifier: Modifier = Modifier
+private fun FloatingPlayerClockRow(
+    name: String,
+    rating: Int,
+    materialDiff: String?,
+    timeMs: Long?,
+    isActive: Boolean
 ) {
-    val accent = Color(0xFFF5B041)
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = label,
-            fontWeight = FontWeight.SemiBold
-        )
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (isActive) accent.copy(alpha = 0.18f) else Color(0xFF1A1714))
-                .border(
-                    width = 1.dp,
-                    color = if (isActive) accent else Color(0xFF2E2822),
-                    shape = RoundedCornerShape(10.dp)
-                )
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = if (isUnlimited) "∞" else formatClock(millis),
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
+                text = name,
                 fontSize = 15.sp,
-                color = if (isActive) accent else Color(0xFFF4EFEA)
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+            Text(
+                text = "$rating",
+                fontSize = 13.sp,
+                color = TextMuted
+            )
+            if (materialDiff != null) {
+                Text(
+                    text = materialDiff,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ActiveAmber
+                )
+            }
+        }
+
+        if (timeMs != null) {
+            Text(
+                text = formatClock(timeMs),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isActive) ActiveAmber else TextPrimary
             )
         }
     }
 }
 
-private fun formatClock(millis: Long): String {
-    val totalSeconds = (millis.coerceAtLeast(0L) + 999L) / 1000L
-    val minutes = totalSeconds / 60L
-    val seconds = totalSeconds % 60L
-    return "%d:%02d".format(minutes, seconds)
+private fun formatClock(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
+    val mins = totalSeconds / 60L
+    val secs = totalSeconds % 60L
+    return "%d:%02d".format(mins, secs)
+}
+
+private data class MaterialSummary(
+    val whiteScore: Int,
+    val blackScore: Int
+)
+
+private fun computeMaterialSummary(board: BoardState): MaterialSummary {
+    var white = 0
+    var black = 0
+    for (rank in 0..7) {
+        for (file in 0..7) {
+            val p = board.pieceAt(Square(file, rank)) ?: continue
+            val value = when (p.role) {
+                PieceRole.Queen -> 9
+                PieceRole.Rook -> 5
+                PieceRole.Bishop, PieceRole.Knight -> 3
+                PieceRole.Pawn -> 1
+                PieceRole.King -> 0
+            }
+            if (p.isWhite) white += value else black += value
+        }
+    }
+    return MaterialSummary(white, black)
+}
+
+private fun formatSideMaterial(isWhite: Boolean, summary: MaterialSummary): String? {
+    val diff = if (isWhite) summary.whiteScore - summary.blackScore else summary.blackScore - summary.whiteScore
+    return if (diff > 0) "+$diff" else null
 }
