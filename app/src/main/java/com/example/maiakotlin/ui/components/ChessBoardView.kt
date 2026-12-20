@@ -11,7 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -44,20 +43,7 @@ fun ChessBoardView(
     val highlight = Color(0xAA64B5F6)
 
     val customBitmaps = remember(theme.pieceSetName, pieceRevision) {
-        if (theme.pieceSetName != "custom") {
-            emptyMap<ChessPiece, ImageBitmap>()
-        } else {
-            val map = mutableMapOf<ChessPiece, ImageBitmap>()
-            for (isWhite in listOf(true, false)) {
-                for (role in PieceRole.entries) {
-                    val piece = ChessPiece(isWhite, role)
-                    BoardThemePrefs.customPieceBitmap(context, piece, sizePx = 256)?.let { bmp ->
-                        map[piece] = bmp
-                    }
-                }
-            }
-            map
-        }
+        BoardThemePrefs.loadAllCustomPieceBitmaps(context, sizePx = 256)
     }
 
     Column(
