@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
+import com.example.maiakotlin.UserPrefs
 import com.example.maiakotlin.rating.RatingPool
 import com.example.maiakotlin.ui.components.RatingGraph
 import com.example.maiakotlin.ui.theme.*
@@ -44,6 +46,14 @@ fun ProfileScreen(
     onDeleteGame: (String) -> Unit
 ) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        UserPrefs.init(context)
+    }
+
+    val username = UserPrefs.username
+    var showNameDialog by remember { mutableStateOf(false) }
+    var draftName by remember(username) { mutableStateOf(username) }
+
     val avatarFile = remember(context) {
         File(context.filesDir, "dea_avatar.jpg")
     }
@@ -91,13 +101,13 @@ fun ProfileScreen(
     val peakRating = activeHistory.maxOfOrNull { it.rating }?.roundToInt() ?: activeRating
 
     val wins = state.recentGames.count {
-        (it.title.startsWith("You") && it.resultLabel == "1-0") ||
-            (it.title.endsWith("You") && it.resultLabel == "0-1")
+        (it.title.startsWith(username) || it.title.startsWith("You")) && it.resultLabel == "1-0" ||
+            (it.title.endsWith(username) || it.title.endsWith("You")) && it.resultLabel == "0-1"
     }
     val draws = state.recentGames.count { it.resultLabel == "1/2-1/2" }
     val losses = state.recentGames.count {
-        (it.title.startsWith("You") && it.resultLabel == "0-1") ||
-            (it.title.endsWith("You") && it.resultLabel == "1-0")
+        (it.title.startsWith(username) || it.title.startsWith("You")) && it.resultLabel == "0-1" ||
+            (it.title.endsWith(username) || it.title.endsWith("You")) && it.resultLabel == "1-0"
     }
 
     val glassBrush = Brush.verticalGradient(
@@ -112,6 +122,44 @@ fun ProfileScreen(
             Color.White.copy(alpha = 0.04f)
         )
     )
+
+    if (showNameDialog) {
+        AlertDialog(
+            onDismissRequest = { showNameDialog = false },
+            containerColor = ObsidianBg,
+            title = { Text("Edit username", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = draftName,
+                    onValueChange = { draftName = it },
+                    singleLine = true,
+                    placeholder = { Text("Dea", color = TextMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedBorderColor = ActiveAmber,
+                        unfocusedBorderColor = PillBorder,
+                        cursorColor = ActiveAmber
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        UserPrefs.setUsername(draftName)
+                        showNameDialog = false
+                    }
+                ) {
+                    Text("Save", color = ActiveAmber, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNameDialog = false }) {
+                    Text("Cancel", color = TextMuted)
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -145,13 +193,13 @@ fun ProfileScreen(
                     if (customBitmap != null) {
                         Image(
                             bitmap = customBitmap,
-                            contentDescription = "Dea avatar",
+                            contentDescription = "$username avatar",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
                         Text(
-                            text = "D",
+                            text = username.firstOrNull()?.uppercaseChar()?.toString() ?: "D",
                             fontSize = 28.sp,
                             fontWeight = FontWeight.Bold,
                             color = ActiveAmber
@@ -180,13 +228,31 @@ fun ProfileScreen(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "Dea",
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        letterSpacing = (-0.5).sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                draftName = username
+                                showNameDialog = true
+                            }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = username,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            letterSpacing = (-0.5).sp
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit username",
+                            tint = ActiveAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Text(
                         text = "${selectedPool.displayName} • $activeRating Elo",
                         fontSize = 14.sp,
