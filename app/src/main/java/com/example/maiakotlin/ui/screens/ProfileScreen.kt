@@ -146,7 +146,7 @@ fun ProfileScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        UserPrefs.setUsername(draftName)
+                        UserPrefs.updateUsername(draftName)
                         showNameDialog = false
                     }
                 ) {
