@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,8 +41,7 @@ import kotlin.math.roundToInt
 @Composable
 fun ProfileScreen(
     state: AppUiState,
-    onDeleteGame: (String) -> Unit,
-    onOpenTournament: () -> Unit = {}
+    onDeleteGame: (String) -> Unit
 ) {
     val context = LocalContext.current
     val avatarFile = remember(context) {
@@ -96,7 +94,7 @@ fun ProfileScreen(
         (game.title.startsWith("You") && game.resultLabel == "1-0") ||
             (game.title.endsWith("You") && game.resultLabel == "0-1")
     }
-    val draws = state.recentGames.count { it.resultLabel == "1/2-1/2" }
+    val draws = state.recentGames.count { game.resultLabel == "1/2-1/2" }
     val losses = state.recentGames.count { game ->
         (game.title.startsWith("You") && game.resultLabel == "0-1") ||
             (game.title.endsWith("You") && game.resultLabel == "1-0")
@@ -196,24 +194,9 @@ fun ProfileScreen(
                         color = ActiveAmber
                     )
                 }
-
-                IconButton(
-                    onClick = onOpenTournament,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(ActiveAmberBg)
-                        .border(1.dp, ActiveAmber, CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EmojiEvents,
-                        contentDescription = "Round-Robin Tournament",
-                        tint = ActiveAmber
-                    )
-                }
             }
         }
 
-        // Pool selector chips (Bullet / Blitz / Rapid)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
