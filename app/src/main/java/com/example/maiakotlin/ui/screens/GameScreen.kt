@@ -1,7 +1,11 @@
 package com.example.maiakotlin.ui.screens
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,6 +49,7 @@ import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
+@OptIn(ExperimentalSharedTransitionApi::class)
 fun GameScreen(
     state: AppUiState,
     onSquareTap: (Square) -> Unit,
@@ -56,7 +61,9 @@ fun GameScreen(
     onTakeback: () -> Unit,
     onSelectPromotion: (PieceRole) -> Unit,
     onDismissPromotion: () -> Unit,
-    onNavigateHome: () -> Unit
+    onNavigateHome: () -> Unit,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope
 ) {
     val context = LocalContext.current
     var avatarBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -163,6 +170,17 @@ fun GameScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
+                .then(
+                    with(sharedTransitionScope) {
+                        Modifier.sharedElement(
+                            rememberSharedContentState(key = "main-chess-board"),
+                            animatedVisibilityScope,
+                            boundsTransform = { _, _ ->
+                                tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                            }
+                        )
+                    }
+                )
         ) {
             GameBoardGrid(
                 board = displayedBoard,
@@ -275,7 +293,10 @@ private fun GameBoardGrid(
     LaunchedEffect(animationKey, lastMove) {
         if (lastMove != null && animationKey > 0) {
             moveProgress.snapTo(0f)
-            moveProgress.animateTo(1f, animationSpec = tween(durationMillis = 220))
+            moveProgress.animateTo(
+                1f,
+                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+            )
         } else {
             moveProgress.snapTo(1f)
         }

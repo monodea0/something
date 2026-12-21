@@ -7,6 +7,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
@@ -29,6 +39,7 @@ import com.example.maiakotlin.ui.theme.MaiaKotlinTheme
 import com.example.maiakotlin.ui.theme.ObsidianBg
 
 class MainActivity : ComponentActivity() {
+    @OptIn(ExperimentalSharedTransitionApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -62,31 +73,43 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = ObsidianBg
                 ) {
-                    when {
-                        inGame -> {
-                            GameScreen(
-                                state = vm.uiState,
-                                onSquareTap = vm::onSquareTapped,
-                                onStepPly = vm::stepViewedPly,
-                                onResign = vm::resignGame,
-                                onOfferDraw = vm::offerDraw,
-                                onFlipBoard = vm::flipBoard,
-                                onRematch = vm::startNewGame,
-                                onTakeback = vm::takebackMove,
-                                onSelectPromotion = vm::selectPromotion,
-                                onDismissPromotion = vm::dismissPromotion,
-                                onNavigateHome = {
-                                    vm.saveAndLeaveToHome()
-                                    inGame = false
-                                    currentTab = NavTab.Play
-                                    tabHistory = emptyList()
-                                }
-                            )
-                        }
+                    SharedTransitionLayout {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            AnimatedContent(
+                                targetState = if (inGame) null else currentTab,
+                                modifier = Modifier.fillMaxSize(),
+                                transitionSpec = {
+                                    (fadeIn(tween(320)) + slideInHorizontally(
+                                        animationSpec = tween(360, easing = FastOutSlowInEasing)
+                                    ) { it / 12 }) togetherWith
+                                        (fadeOut(tween(220)) + slideOutHorizontally(
+                                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                                        ) { -it / 12 })
+                                },
+                                label = "screen-navigation"
+                            ) { tab ->
+                                when (tab) {
+                                    null -> GameScreen(
+                                        state = vm.uiState,
+                                        onSquareTap = vm::onSquareTapped,
+                                        onStepPly = vm::stepViewedPly,
+                                        onResign = vm::resignGame,
+                                        onOfferDraw = vm::offerDraw,
+                                        onFlipBoard = vm::flipBoard,
+                                        onRematch = vm::startNewGame,
+                                        onTakeback = vm::takebackMove,
+                                        onSelectPromotion = vm::selectPromotion,
+                                        onDismissPromotion = vm::dismissPromotion,
+                                        onNavigateHome = {
+                                            vm.saveAndLeaveToHome()
+                                            inGame = false
+                                            currentTab = NavTab.Play
+                                            tabHistory = emptyList()
+                                        },
+                                        sharedTransitionScope = this@SharedTransitionLayout,
+                                        animatedVisibilityScope = this
+                                    )
 
-                        else -> {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                when (currentTab) {
                                     NavTab.Play -> HomeScreen(
                                         state = vm.uiState,
                                         onSideChanged = vm::setSideChoice,
@@ -111,7 +134,9 @@ class MainActivity : ComponentActivity() {
                                                 putExtra(Intent.EXTRA_TEXT, pgn)
                                             }
                                             startActivity(Intent.createChooser(share, "Share PGN"))
-                                        }
+                                        },
+                                        sharedTransitionScope = this@SharedTransitionLayout,
+                                        animatedVisibilityScope = this
                                     )
 
                                     NavTab.Profile -> ProfileScreen(
@@ -145,7 +170,9 @@ class MainActivity : ComponentActivity() {
                                         }
                                     )
                                 }
+                            }
 
+                            if (!inGame) {
                                 FloatingNavBar(
                                     selectedTab = currentTab,
                                     onTabSelected = { tab ->
@@ -162,27 +189,27 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.align(Alignment.BottomCenter)
                                 )
                             }
-                        }
 
-                        if (showExitConfirmation) {
-                            AlertDialog(
-                                onDismissRequest = { showExitConfirmation = false },
-                                title = { Text("Exit Maia?") },
-                                text = { Text("Are you sure you want to close the app?") },
-                                confirmButton = {
-                                    TextButton(onClick = {
-                                        showExitConfirmation = false
-                                        finish()
-                                    }) {
-                                        Text("Exit")
+                            if (showExitConfirmation) {
+                                AlertDialog(
+                                    onDismissRequest = { showExitConfirmation = false },
+                                    title = { Text("Exit Maia?") },
+                                    text = { Text("Are you sure you want to close the app?") },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            showExitConfirmation = false
+                                            finish()
+                                        }) {
+                                            Text("Exit")
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showExitConfirmation = false }) {
+                                            Text("Stay")
+                                        }
                                     }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = { showExitConfirmation = false }) {
-                                        Text("Stay")
-                                    }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
