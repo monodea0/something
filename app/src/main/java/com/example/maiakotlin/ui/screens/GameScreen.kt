@@ -289,10 +289,11 @@ private fun GameBoardGrid(
     val customBitmaps = remember(pieceSetName, pieceRevision) {
         BoardThemePrefs.loadAllCustomPieceBitmaps(context, sizePx = 128)
     }
-    val moveProgress = remember { Animatable(1f) }
+    val moveProgress = remember(animationKey, lastMove) {
+        Animatable(if (lastMove != null && animationKey > 0) 0f else 1f)
+    }
     LaunchedEffect(animationKey, lastMove) {
         if (lastMove != null && animationKey > 0) {
-            moveProgress.snapTo(0f)
             moveProgress.animateTo(
                 1f,
                 animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
@@ -322,16 +323,6 @@ private fun GameBoardGrid(
                         val moveFromRow = lastMove?.first?.let { if (flipped) it.rank else 7 - it.rank }
                         val moveToColumn = lastMove?.second?.let { if (flipped) 7 - it.file else it.file }
                         val moveToRow = lastMove?.second?.let { if (flipped) it.rank else 7 - it.rank }
-                        val translationX = if (piece != null && isLastMoveTo && moveFromColumn != null && moveToColumn != null) {
-                            (moveFromColumn - moveToColumn) * cellSizePx * (1f - moveProgress.value)
-                        } else {
-                            0f
-                        }
-                        val translationY = if (piece != null && isLastMoveTo && moveFromRow != null && moveToRow != null) {
-                            (moveFromRow - moveToRow) * cellSizePx * (1f - moveProgress.value)
-                        } else {
-                            0f
-                        }
 
                         Box(
                             modifier = Modifier
@@ -339,7 +330,7 @@ private fun GameBoardGrid(
                                 .fillMaxHeight()
                                 .background(if (isLight) lightSquare else darkSquare)
                                 .clickable { onSquareTap(sq) }
-                                .zIndex(if (isLastMoveTo && moveProgress.value < 1f) 1f else 0f),
+                                .zIndex(if (isLastMoveTo) 1f else 0f),
                             contentAlignment = Alignment.Center
                         ) {
                             when {
@@ -365,8 +356,14 @@ private fun GameBoardGrid(
                                     .fillMaxSize()
                                     .padding(2.dp)
                                     .graphicsLayer {
-                                        this.translationX = translationX
-                                        this.translationY = translationY
+                                        if (isLastMoveTo && moveFromColumn != null && moveToColumn != null) {
+                                            this.translationX =
+                                                (moveFromColumn - moveToColumn) * cellSizePx * (1f - moveProgress.value)
+                                        }
+                                        if (isLastMoveTo && moveFromRow != null && moveToRow != null) {
+                                            this.translationY =
+                                                (moveFromRow - moveToRow) * cellSizePx * (1f - moveProgress.value)
+                                        }
                                     }
                                 val customBitmap = customBitmaps[piece]
                                 if (customBitmap != null) {
@@ -382,10 +379,7 @@ private fun GameBoardGrid(
                                         fontSize = 24.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (piece.isWhite) Color(0xFFFFFDF9) else Color(0xFF14110E),
-                                        modifier = Modifier.graphicsLayer {
-                                            this.translationX = translationX
-                                            this.translationY = translationY
-                                        }
+                                        modifier = pieceModifier
                                     )
                                 }
                             }
