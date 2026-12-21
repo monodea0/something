@@ -1,6 +1,11 @@
 package com.example.maiakotlin.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
@@ -40,7 +44,6 @@ import com.example.maiakotlin.TournamentController
 import com.example.maiakotlin.TournamentPairing
 import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
-import com.example.maiakotlin.ui.components.BoardCustomizerDialog
 import kotlin.math.roundToInt
 
 enum class PlayMode(val label: String) {
@@ -50,6 +53,7 @@ enum class PlayMode(val label: String) {
 }
 
 @Composable
+@OptIn(ExperimentalSharedTransitionApi::class)
 fun HomeScreen(
     state: AppUiState,
     onSideChanged: (PlayerSide) -> Unit,
@@ -68,7 +72,9 @@ fun HomeScreen(
     tournamentPairings: List<TournamentPairing> = emptyList(),
     onSetTournamentResult: (pairingId: String, result: String) -> Unit = { _, _ -> },
     onPlayTournamentPairing: (TournamentPairing) -> Unit = {},
-    onResetTournament: () -> Unit = {}
+    onResetTournament: () -> Unit = {},
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -89,7 +95,6 @@ fun HomeScreen(
         else -> PlayMode.Unrated
     }
     var showFenImporter by remember { mutableStateOf(false) }
-    var showBoardCustomizer by remember { mutableStateOf(false) }
     var fenText by remember { mutableStateOf("") }
     var fenError by remember { mutableStateOf<String?>(null) }
 
@@ -382,6 +387,17 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
+                        .then(
+                            with(sharedTransitionScope) {
+                                Modifier.sharedElement(
+                                    rememberSharedContentState(key = "main-chess-board"),
+                                    animatedVisibilityScope,
+                                    boundsTransform = { _, _ ->
+                                        tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                                    }
+                                )
+                            }
+                        )
                         .clip(RoundedCornerShape(16.dp))
                         .border(
                             width = 1.5.dp,
@@ -426,12 +442,6 @@ fun HomeScreen(
                             fenError = null
                             showFenImporter = true
                         },
-                        modifier = Modifier.weight(1f)
-                    )
-                    HomeToolButton(
-                        label = "Board",
-                        icon = { Icon(Icons.Rounded.Palette, contentDescription = null) },
-                        onClick = { showBoardCustomizer = true },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -617,13 +627,6 @@ fun HomeScreen(
         )
     }
 
-    if (showBoardCustomizer) {
-        BoardCustomizerDialog(
-            currentTheme = boardTheme,
-            onThemeChanged = { BoardThemePrefs.saveAndApply(context, it) },
-            onDismiss = { showBoardCustomizer = false }
-        )
-    }
 }
 
 @Composable
