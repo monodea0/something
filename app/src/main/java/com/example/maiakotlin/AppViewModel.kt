@@ -31,6 +31,8 @@ import com.example.maiakotlin.session.SessionRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.FileOutputStream
@@ -105,10 +107,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var clockJob: Job? = null
     private var gameGeneration: Long = 0L
+    private var gameTransitionPending = false
+    private var startsWithMaiaAfterTransition = false
 
     init {
-        startClockLoop()
-        autoLoadExistingModel()
+        // Heavy model loading and game clocks start after the route transition settles.
     }
 
     private fun poolFor(preset: TimePreset): RatingPool = when {
@@ -118,23 +121,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         else -> RatingPool.Rapid
     }
 
-    private fun autoLoadExistingModel() {
+    private fun autoLoadExistingModel(onReady: () -> Unit = {}) {
         val activeFile = MaiaModelStorage.activeModelFile(getApplication<Application>().filesDir)
-        if (!activeFile.exists() || activeFile.length() == 0L) return
+        if (!activeFile.exists() || activeFile.length() == 0L) {
+            onReady()
+            return
+        }
 
         viewModelScope.launch {
             runCatching {
-                maiaEngine.loadModel(activeFile, displayName = activeFile.name)
+                withContext(Dispatchers.IO) {
+                    maiaEngine.loadModel(activeFile, displayName = activeFile.name)
+                }
             }.onSuccess { info ->
                 uiState = uiState.copy(
                     importedModel = info,
                     targetElo = info.clampElo(uiState.targetElo),
                     modelStatusMessage = "Loaded saved model (${info.kind.displayName})"
                 )
+                onReady()
             }.onFailure { err ->
                 uiState = uiState.copy(
                     modelStatusMessage = "Failed to auto-load saved model: ${err.message}"
                 )
+                onReady()
             }
         }
     }
@@ -377,12 +387,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             whiteTimeMillis = preset.initialMillis,
             blackTimeMillis = preset.initialMillis
         )
-        startClockLoop()
         persistActiveGame()
+        gameTransitionPending = true
+        startsWithMaiaAfterTransition = startsWithMaia
+    }
 
-        if (startsWithMaia) {
-            triggerMaiaReply()
-        }
+    fun onGameTransitionSettled() {
+        if (!gameTransitionPending) return
+        gameTransitionPending = false
+        val shouldTriggerMaia = startsWithMaiaAfterTransition
+        startsWithMaiaAfterTransition = false
+        startClockLoop()
+        autoLoadExistingModel(
+            onReady = if (shouldTriggerMaia) {
+                { triggerMaiaReply() }
+            } else {
+                {}
+            }
+        )
     }
 
     fun onSquareTapped(square: Square) {
