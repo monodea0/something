@@ -45,6 +45,8 @@ import com.example.maiakotlin.TournamentPairing
 import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 enum class PlayMode(val label: String) {
     Rated("Rated"),
@@ -80,6 +82,9 @@ fun HomeScreen(
     val clipboardManager = LocalClipboardManager.current
     LaunchedEffect(Unit) {
         BoardThemePrefs.init(context)
+        withContext(Dispatchers.IO) {
+            BoardThemePrefs.loadAllCustomPieceBitmaps(context, sizePx = 128)
+        }
     }
     val boardTheme = BoardThemePrefs.currentTheme
     val pieceRevision = BoardThemePrefs.pieceRevision

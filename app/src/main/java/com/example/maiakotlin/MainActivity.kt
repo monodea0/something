@@ -37,6 +37,7 @@ import com.example.maiakotlin.ui.screens.ProfileScreen
 import com.example.maiakotlin.ui.screens.SettingsScreen
 import com.example.maiakotlin.ui.theme.MaiaKotlinTheme
 import com.example.maiakotlin.ui.theme.ObsidianBg
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalSharedTransitionApi::class)
@@ -51,6 +52,13 @@ class MainActivity : ComponentActivity() {
                 var inGame by remember { mutableStateOf(false) }
                 var tournamentMode by remember { mutableStateOf(false) }
                 var showExitConfirmation by remember { mutableStateOf(false) }
+
+                LaunchedEffect(inGame) {
+                    if (inGame) {
+                        delay(520)
+                        vm.onGameTransitionSettled()
+                    }
+                }
 
                 BackHandler(enabled = !showExitConfirmation) {
                     when {

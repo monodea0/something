@@ -2,6 +2,8 @@ package com.example.maiakotlin.ui.screens
 
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
@@ -47,6 +49,7 @@ import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @Composable
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -76,6 +79,11 @@ fun GameScreen(
         } else {
             null
         }
+    }
+    val hudAlpha = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(100)
+        hudAlpha.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
     }
 
     val username = UserPrefs.username
@@ -125,7 +133,8 @@ fun GameScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .graphicsLayer { alpha = hudAlpha.value },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -163,7 +172,8 @@ fun GameScreen(
             avatarBitmap = if (topIsWhite == humanIsWhite) avatarBitmap else null,
             timeLabel = topTime,
             isActive = topActive,
-            isUnlimited = state.timePreset.initialMillis <= 0L
+            isUnlimited = state.timePreset.initialMillis <= 0L,
+            hudAlpha = hudAlpha.value
         )
 
         Box(
@@ -187,8 +197,10 @@ fun GameScreen(
                 selectedSquare = state.selectedSquare.takeIf { state.viewedPly == state.board.ply },
                 premoveFrom = state.premoveFrom,
                 premoveTo = state.premoveTo,
-                lastMove = lastMoveAt(state.board, state.viewedPly),
+                lastMove = lastMoveAt(state.board, state.viewedPly, state.board.ply),
                 animationKey = state.viewedPly,
+                viewedPly = state.viewedPly,
+                boardPly = state.board.ply,
                 flipped = flipped,
                 lightSquare = boardTheme.lightTileColor,
                 darkSquare = boardTheme.darkTileColor,
@@ -205,7 +217,8 @@ fun GameScreen(
             avatarBitmap = if (bottomIsWhite == humanIsWhite) avatarBitmap else null,
             timeLabel = bottomTime,
             isActive = bottomActive,
-            isUnlimited = state.timePreset.initialMillis <= 0L
+            isUnlimited = state.timePreset.initialMillis <= 0L,
+            hudAlpha = hudAlpha.value
         )
 
         Spacer(modifier = Modifier.weight(1f))
@@ -213,14 +226,16 @@ fun GameScreen(
         MoveHistoryStrip(
             moves = state.board.moveHistory,
             viewedPly = state.viewedPly,
-            onStepPly = onStepPly
+            onStepPly = onStepPly,
+            hudAlpha = hudAlpha.value
         )
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 14.dp),
+                .padding(horizontal = 28.dp, vertical = 14.dp)
+                .graphicsLayer { alpha = hudAlpha.value },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -277,6 +292,8 @@ private fun GameBoardGrid(
     premoveTo: Square?,
     lastMove: Pair<Square, Square>?,
     animationKey: Int,
+    viewedPly: Int,
+    boardPly: Int,
     flipped: Boolean,
     lightSquare: Color,
     darkSquare: Color,
@@ -294,18 +311,32 @@ private fun GameBoardGrid(
     }
     LaunchedEffect(animationKey, lastMove) {
         if (lastMove != null && animationKey > 0) {
+            val duration = if (viewedPly == boardPly) 170 else 130
             moveProgress.animateTo(
                 1f,
-                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = duration, easing = FastOutSlowInEasing)
             )
         } else {
             moveProgress.snapTo(1f)
         }
     }
+    val legalTargets = remember(selectedSquare, board, viewedPly) {
+        if (selectedSquare == null) emptySet()
+        else ChessRules.generateLegalMovesFrom(board, selectedSquare)
+            .asSequence()
+            .map { it.to }
+            .toSet()
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val cellSizePx = with(density) { (maxWidth / 8).toPx() }
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    clip = true
+                }
+        ) {
             for (row in 0..7) {
                 val rank = if (flipped) row else 7 - row
                 Row(modifier = Modifier.weight(1f)) {
@@ -318,11 +349,22 @@ private fun GameBoardGrid(
                         val isPremoveTo = premoveTo == sq
                         val isLastMoveFrom = lastMove?.first == sq
                         val isLastMoveTo = lastMove?.second == sq
+                        val isLegalTarget = sq in legalTargets
                         val piece = board.pieceAt(sq)
                         val moveFromColumn = lastMove?.first?.let { if (flipped) 7 - it.file else it.file }
                         val moveFromRow = lastMove?.first?.let { if (flipped) it.rank else 7 - it.rank }
                         val moveToColumn = lastMove?.second?.let { if (flipped) 7 - it.file else it.file }
                         val moveToRow = lastMove?.second?.let { if (flipped) it.rank else 7 - it.rank }
+                        val selectedProgress by animateFloatAsState(
+                            targetValue = if (isSelected) 1f else 0f,
+                            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+                            label = "selected-square"
+                        )
+                        val legalProgress by animateFloatAsState(
+                            targetValue = if (isLegalTarget) 1f else 0f,
+                            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                            label = "legal-move-dot"
+                        )
 
                         Box(
                             modifier = Modifier
@@ -346,10 +388,25 @@ private fun GameBoardGrid(
                                 )
                                 isSelected -> Box(
                                     Modifier.fillMaxSize()
-                                        .background(ActiveAmber.copy(alpha = 0.24f))
-                                        .border(2.dp, ActiveAmber, RoundedCornerShape(0.dp))
+                                        .graphicsLayer { alpha = selectedProgress }
+                                        .background(ActiveAmber.copy(alpha = 0.24f * selectedProgress))
+                                        .border(2.dp, ActiveAmber.copy(alpha = selectedProgress), RoundedCornerShape(0.dp))
                                 )
                                 isLastMoveFrom || isLastMoveTo -> Box(Modifier.fillMaxSize().background(ActiveAmber.copy(alpha = 0.18f)))
+                            }
+                            if (isLegalTarget) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .graphicsLayer {
+                                            alpha = legalProgress
+                                            scaleX = 0.4f + (0.6f * legalProgress)
+                                            scaleY = 0.4f + (0.6f * legalProgress)
+                                        }
+                                        .clip(CircleShape)
+                                        .background(Color(0x886F6A63))
+                                        .zIndex(2f)
+                                )
                             }
                             if (piece != null) {
                                 val pieceModifier = Modifier
@@ -392,10 +449,11 @@ private fun GameBoardGrid(
 
 }
 
-private fun lastMoveAt(board: BoardState, viewedPly: Int): Pair<Square, Square>? {
+private fun lastMoveAt(board: BoardState, viewedPly: Int, boardPly: Int): Pair<Square, Square>? {
     if (viewedPly <= 0) return null
-    val previousFen = board.fenHistory.getOrNull(viewedPly - 1) ?: return null
-    val currentFen = board.fenHistory.getOrNull(viewedPly) ?: return null
+    val movePly = if (viewedPly < boardPly) viewedPly + 1 else viewedPly
+    val previousFen = board.fenHistory.getOrNull(movePly - 1) ?: return null
+    val currentFen = board.fenHistory.getOrNull(movePly) ?: return null
     val previous = BoardState.fromFen(previousFen)
     val current = BoardState.fromFen(currentFen)
     val movedFrom = previous.pieces.entries.firstOrNull { (square, piece) ->
@@ -407,7 +465,7 @@ private fun lastMoveAt(board: BoardState, viewedPly: Int): Pair<Square, Square>?
             piece.isWhite == movingPiece.isWhite &&
             (piece.role == movingPiece.role || movingPiece.role == PieceRole.Pawn)
     }?.key ?: return null
-    return movedFrom to movedTo
+    return if (viewedPly < boardPly) movedTo to movedFrom else movedFrom to movedTo
 }
 
 private fun gamePieceUnicode(piece: ChessPiece): String = when (piece.role) {
@@ -427,12 +485,14 @@ private fun FloatingPlayerClockRow(
     avatarBitmap: ImageBitmap?,
     timeLabel: String,
     isActive: Boolean,
-    isUnlimited: Boolean
+    isUnlimited: Boolean,
+    hudAlpha: Float
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .graphicsLayer { alpha = hudAlpha },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -505,7 +565,8 @@ private fun FloatingPlayerClockRow(
 private fun MoveHistoryStrip(
     moves: List<String>,
     viewedPly: Int,
-    onStepPly: (Int) -> Unit
+    onStepPly: (Int) -> Unit,
+    hudAlpha: Float
 ) {
     Column(
         modifier = Modifier
@@ -514,7 +575,8 @@ private fun MoveHistoryStrip(
             .clip(RoundedCornerShape(12.dp))
             .background(PillSurface)
             .border(1.dp, PillBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .graphicsLayer { alpha = hudAlpha },
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
@@ -523,9 +585,10 @@ private fun MoveHistoryStrip(
             fontWeight = FontWeight.SemiBold,
             color = TextMuted
         )
-        if (moves.isEmpty()) {
+        AnimatedVisibility(visible = moves.isEmpty()) {
             Text(text = "No moves yet", fontSize = 13.sp, color = TextMuted)
-        } else {
+        }
+        if (moves.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -540,6 +603,13 @@ private fun MoveHistoryStrip(
                         "${index / 2 + 1}... $move"
                     }
                     val selected = viewedPly == ply
+                    val chipProgress = remember(moveLabel) { Animatable(0f) }
+                    LaunchedEffect(moveLabel) {
+                        chipProgress.animateTo(
+                            1f,
+                            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
+                        )
+                    }
                     Text(
                         text = moveLabel,
                         fontSize = 13.sp,
@@ -550,6 +620,11 @@ private fun MoveHistoryStrip(
                             .background(if (selected) ActiveAmberBg else Color.Transparent)
                             .clickable { onStepPly(ply - viewedPly) }
                             .padding(horizontal = 7.dp, vertical = 4.dp)
+                            .graphicsLayer {
+                                alpha = chipProgress.value
+                                scaleX = 0.9f + (0.1f * chipProgress.value)
+                                scaleY = 0.9f + (0.1f * chipProgress.value)
+                            }
                     )
                 }
             }
