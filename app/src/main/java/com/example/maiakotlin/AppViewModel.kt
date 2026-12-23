@@ -243,7 +243,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             bulletHistory = bulletHist,
             blitzHistory = blitzHist,
             rapidHistory = rapidHist,
-            recentGames = emptyList(),
+            recentGames = repository.listRecent().map { s ->
+                CompletedGameSummary(
+                    id = s.id,
+                    title = s.title,
+                    resultLabel = s.resultLabel,
+                    dateLabel = s.dateLabel,
+                    fen = s.fen,
+                    pgn = s.moves
+                )
+            },
             ratingHistory = rapidHist
         )
     }
@@ -912,6 +921,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             pgn = uiState.board.moveHistory.joinToString(" ")
         )
 
+        // Persist completed game to disk so history survives process death
+        repository.archiveCompleted(
+            board = uiState.board,
+            playerIsWhite = uiState.playerIsWhite,
+            elo = uiState.targetElo,
+            result = result
+        )
+
         uiState = uiState.copy(
             gameActive = false,
             gameResult = result,
@@ -979,6 +996,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteGame(id: String) {
         val next = uiState.recentGames.filterNot { it.id == id }
         uiState = uiState.copy(recentGames = next)
+        repository.delete(id)
     }
 
     fun selectGameForExport(gameId: String?) {
