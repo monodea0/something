@@ -59,6 +59,7 @@ fun ProfileScreen(
     }
     var refreshTick by remember { mutableIntStateOf(0) }
     var selectedPool by remember { mutableStateOf(RatingPool.Rapid) }
+    var showAllGames by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
