@@ -96,7 +96,7 @@ data class AppUiState(
     val rapidRating: Float = 1500f,
     val bulletHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 350.0, timestampMs = 0L)),
     val blitzHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 350.0, timestampMs = 0L)),
-    val rapidHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 350.0, timestampMs = 0L)),
+    val rapidHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 180.0, timestampMs = 0L)),
     val recentGames: List<CompletedGameSummary> = emptyList(),
     val ratingHistory: List<RatingPoint> = listOf(RatingPoint(rating = 1500.0, rd = 180.0, timestampMs = 0L)),
     val soundEnabled: Boolean = true,
@@ -175,7 +175,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 uiState = uiState.copy(
                     modelStatusMessage = "Failed to auto-load saved model: ${err.message}"
                 )
-                onReady()
             }
         }
     }
@@ -996,7 +995,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (mode == "rated" && TournamentController.bracketNeedsHikaru(bracket) && !uiState.tournamentHikaruSpawned) {
             val roll = Random(System.nanoTime()).nextInt(10) + 1
             if (roll <= 5) { // 1-in-5 to 1-in-10 chance (using 1-in-5 here)
-                val roundNum = (pairings.maxByOrNull { it.round } ?: 1) + 1
+                val roundNum = (pairings.maxByOrNull { it.round }?.round ?: 1) + 1
                 val hikaruPairing = TournamentController.createHikaruPairing(
                     round = roundNum,
                     humanId = "human",
@@ -1066,7 +1065,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (currentMode == "rated" && TournamentController.bracketNeedsHikaru(currentBracket)) {
             val roll = Random(System.nanoTime()).nextInt(10) + 1
             if (roll <= 5) {
-                val roundNum = (pairings.maxByOrNull { it.round } ?: 1) + 1
+                val roundNum = (pairings.maxByOrNull { it.round }?.round ?: 1) + 1
                 val hikaruPairing = TournamentController.createHikaruPairing(
                     round = roundNum,
                     humanId = "human",
