@@ -43,28 +43,6 @@ data class HikaruPlayer(
     val elo: Int = 2600
 )
 
-fun createHikaruPairing(
-    round: Int,
-    humanId: String,
-    humanName: String,
-    humanElo: Int,
-    hikaruColor: Boolean = true
-): TournamentPairing {
-    val hikaru = TournamentPlayer(HikaruPlayer().id, HikaruPlayer().name, HikaruPlayer().elo, isHuman = false)
-    val human = TournamentPlayer(humanId, humanName, humanElo, isHuman = true)
-    val (w, b) = if (hikaruColor) hikaru to human else human to hikaru
-    return TournamentPairing(
-        id = "hikaru_r${round}_${w.id}_${b.id}",
-        round = round,
-        white = w,
-        black = b
-    )
-}
-
-fun bracketNeedsHikaru(bracket: TournamentBracket): Boolean {
-    return bracket == TournamentBracket.ClubCircuit || bracket == TournamentBracket.Intermediate
-}
-
 data class TournamentPlayer(
     val id: String,
     val name: String,
@@ -87,6 +65,30 @@ data class TournamentStanding(
 )
 
 object TournamentController {
+
+    fun createHikaruPairing(
+        round: Int,
+        humanId: String,
+        humanName: String,
+        humanElo: Int,
+        hikaruColor: Boolean = true
+    ): TournamentPairing {
+        val hikaru = TournamentPlayer(HikaruPlayer().id, HikaruPlayer().name, HikaruPlayer().elo, isHuman = false)
+        val human = TournamentPlayer(humanId, humanName, humanElo, isHuman = true)
+        val (w, b) = if (hikaruColor) hikaru to human else human to hikaru
+        return TournamentPairing(
+            id = "hikaru_r${round}_${w.id}_${b.id}",
+            round = round,
+            white = w,
+            black = b
+        )
+    }
+
+    fun bracketNeedsHikaru(bracket: TournamentBracket): Boolean {
+        return bracket == TournamentBracket.ClubCircuit || bracket == TournamentBracket.Intermediate
+    }
+
+    fun createRoundRobin(
     fun createRoundRobin(
         humanName: String = "You",
         humanElo: Int = 1500,
