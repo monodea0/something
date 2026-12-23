@@ -169,8 +169,16 @@ object Glicko2 {
         val current = loadRating(context, pool)
         val history = loadHistory(context, pool).toMutableList()
 
+        // --- RD decay across consecutive games ---
+        val decayedRd = (current.rd * RD_DECAY_FACTOR).coerceAtMost(MAX_RD)
+        val decayedCurrent = current.copy(rd = decayedRd)
+
+        // --- Win-streak tracking ---
+        val streakKey = KEY_CONSECUTIVE_WINS + "_${pool.key}"
+        val currentStreak = prefs.getInt(streakKey, 0)
+
         val rawUpdated = update(
-            player = current,
+            player = decayedCurrent,
             matches = listOf(
                 Glicko2Match(
                     opponentRating = opponentRating,
@@ -181,12 +189,26 @@ object Glicko2 {
             tau = tau
         )
 
-        // Each takeback reduces rating delta (win or loss) by 33%
-        val multiplier = (1.0 - 0.33 * takebacksUsed.coerceAtLeast(0)).coerceAtLeast(0.0)
-        val scaledDelta = (rawUpdated.rating - current.rating) * multiplier
+        // --- Win-streak multiplier on positive rating gains ---
+        var newStreak = currentStreak
+        var streakMult = 1.0
+        if (score >= 1.0) {
+            newStreak = (currentStreak + 1).coerceAtMost(5)
+            streakMult = streakMultiplier(newStreak)
+        } else {
+            newStreak = 0
+        }
+
+        val rawDelta = rawUpdated.rating - decayedCurrent.rating
+        val streakAdjusted = if (rawDelta > 0.0) rawDelta * streakMult else rawDelta
+        val takebackMult = (1.0 - 0.33 * takebacksUsed.coerceAtLeast(0)).coerceAtLeast(0.0)
+        val finalDelta = streakAdjusted * takebackMult
         val updated = rawUpdated.copy(
-            rating = (current.rating + scaledDelta).coerceIn(100.0, 3500.0)
+            rating = (decayedCurrent.rating + finalDelta).coerceIn(100.0, 3500.0)
         )
+
+        // Persist streak
+        prefs.edit().putInt(streakKey, newStreak).apply()
 
         val nextIndex = (history.maxOfOrNull { it.gameIndex } ?: 0) + 1
         val deltaInt = (updated.rating - current.rating).roundToInt()
