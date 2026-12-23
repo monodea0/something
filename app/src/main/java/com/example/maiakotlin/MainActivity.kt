@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
                 var inGame by remember { mutableStateOf(false) }
                 var tournamentMode by remember { mutableStateOf(false) }
                 var showExitConfirmation by remember { mutableStateOf(false) }
+                var showBackDialog by remember { mutableStateOf(false) }
 
                 LaunchedEffect(inGame) {
                     if (inGame) {
@@ -60,13 +61,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                BackHandler(enabled = !showExitConfirmation) {
+                BackHandler(enabled = !showExitConfirmation && !showBackDialog) {
                     when {
                         inGame -> {
-                            vm.saveAndLeaveToHome()
-                            inGame = false
-                            currentTab = NavTab.Play
-                            tabHistory = emptyList()
+                            if (vm.uiState.gameActive) {
+                                showBackDialog = true
+                            } else {
+                                vm.saveAndLeaveToHome()
+                                inGame = false
+                                currentTab = NavTab.Play
+                                tabHistory = emptyList()
+                            }
                         }
                         tabHistory.isNotEmpty() -> {
                             currentTab = tabHistory.last()
@@ -109,10 +114,14 @@ class MainActivity : ComponentActivity() {
                                         onSelectPromotion = vm::selectPromotion,
                                         onDismissPromotion = vm::dismissPromotion,
                                         onNavigateHome = {
-                                            vm.saveAndLeaveToHome()
-                                            inGame = false
-                                            currentTab = NavTab.Play
-                                            tabHistory = emptyList()
+                                            if (inGame && vm.uiState.gameActive) {
+                                                showBackDialog = true
+                                            } else {
+                                                vm.saveAndLeaveToHome()
+                                                inGame = false
+                                                currentTab = NavTab.Play
+                                                tabHistory = emptyList()
+                                            }
                                         },
                                         sharedTransitionScope = this@SharedTransitionLayout,
                                         animatedVisibilityScope = this
@@ -215,6 +224,36 @@ class MainActivity : ComponentActivity() {
                                     dismissButton = {
                                         TextButton(onClick = { showExitConfirmation = false }) {
                                             Text("Stay")
+                                        }
+                                    }
+                                )
+                            }
+
+                            if (showBackDialog && inGame) {
+                                AlertDialog(
+                                    onDismissRequest = { showBackDialog = false },
+                                    title = { Text("Exit game?") },
+                                    text = { Text("You're in the middle of a game. What would you like to do?") },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            showBackDialog = false
+                                            vm.resignGame()
+                                            inGame = false
+                                            currentTab = NavTab.Play
+                                            tabHistory = emptyList()
+                                        }) {
+                                            Text("Resign")
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = {
+                                            showBackDialog = false
+                                            vm.saveAndLeaveToHome()
+                                            inGame = false
+                                            currentTab = NavTab.Play
+                                            tabHistory = emptyList()
+                                        }) {
+                                            Text("Save & Continue Later")
                                         }
                                     }
                                 )
