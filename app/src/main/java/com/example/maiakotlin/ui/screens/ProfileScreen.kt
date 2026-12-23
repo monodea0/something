@@ -288,13 +288,13 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                listOf(RatingPool.Bullet, RatingPool.Blitz, RatingPool.Rapid).forEach { pool ->
-                    val selected = selectedPool == pool
+                listOf(RatingPool.Bullet, RatingPool.Blitz, RatingPool.Rapid, RatingPool.Unlimited).forEach { pool ->
+                    val selected = selectedPool == pool && !showAllGames
                     val poolElo = when (pool) {
                         RatingPool.Bullet -> state.bulletRating.roundToInt()
                         RatingPool.Blitz -> state.blitzRating.roundToInt()
                         RatingPool.Rapid -> state.rapidRating.roundToInt()
-                        RatingPool.Unlimited -> 1500
+                        RatingPool.Unlimited -> state.playerRating.roundToInt()
                     }
                     Column(
                         modifier = Modifier
@@ -306,7 +306,7 @@ fun ProfileScreen(
                                 color = if (selected) ActiveAmber else PillBorder,
                                 shape = RoundedCornerShape(14.dp)
                             )
-                            .clickable { selectedPool = pool }
+                            .clickable { selectedPool = pool; showAllGames = false }
                             .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -323,6 +323,33 @@ fun ProfileScreen(
                             color = if (selected) ActiveAmber else TextPrimary
                         )
                     }
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (showAllGames) ActiveAmberBg else PillSurface)
+                        .border(
+                            width = 1.dp,
+                            color = if (showAllGames) ActiveAmber else PillBorder,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable { showAllGames = true }
+                        .padding(vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "ALL GAMES",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (showAllGames) ActiveAmber else TextMuted
+                    )
+                    Text(
+                        text = "—",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (showAllGames) ActiveAmber else TextPrimary
+                    )
                 }
             }
         }
