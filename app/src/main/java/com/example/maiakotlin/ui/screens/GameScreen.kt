@@ -9,6 +9,8 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -739,7 +741,7 @@ private fun GameOverOverlay(
                         fontSize = 96.sp,
                         color = losingKingColor
                     )
-                        .graphicsLayer { rotationZ = 90f }
+                        .graphicsLayer { rotation = 90f }
                     Text(
                         text = "Losing king down",
                         fontSize = 13.sp,
