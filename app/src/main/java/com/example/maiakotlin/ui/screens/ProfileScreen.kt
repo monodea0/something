@@ -107,14 +107,27 @@ fun ProfileScreen(
 
     val peakRating = activeHistory.maxOfOrNull { it.rating }?.roundToInt() ?: activeRating
 
-    val wins = state.recentGames.count {
+    val poolGames = if (showAllGames) state.recentGames else state.recentGames.filter { it.pool == selectedPool }
+    val wins = poolGames.count {
         (it.title.startsWith(username) || it.title.startsWith("You")) && it.resultLabel == "1-0" ||
             (it.title.endsWith(username) || it.title.endsWith("You")) && it.resultLabel == "0-1"
     }
-    val draws = state.recentGames.count { it.resultLabel == "1/2-1/2" }
-    val losses = state.recentGames.count {
+    val draws = poolGames.count { it.resultLabel == "1/2-1/2" }
+    val losses = poolGames.count {
         (it.title.startsWith(username) || it.title.startsWith("You")) && it.resultLabel == "0-1" ||
             (it.title.endsWith(username) || it.title.endsWith("You")) && it.resultLabel == "1-0"
+    }
+
+    val medianElo = if (activeHistory.isEmpty()) {
+        "—"
+    } else {
+        val sorted = activeHistory.map { it.rating.toInt() }.sorted()
+        val mid = sorted.size / 2
+        if (sorted.size % 2 == 1) {
+            sorted[mid].toString()
+        } else {
+            ((sorted[mid - 1] + sorted[mid]) / 2.0).roundToInt().toString()
+        }
     }
 
     val glassBrush = Brush.verticalGradient(
