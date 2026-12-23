@@ -305,7 +305,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     resultLabel = s.resultLabel,
                     dateLabel = s.dateLabel,
                     fen = s.fen,
-                    pgn = s.moves
+                    pgn = s.moves,
+                    pool = RatingPool.Rapid
                 )
             },
             ratingHistory = rapidHist
