@@ -7,17 +7,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.GridCells
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyVerticalGrid
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,7 +27,9 @@ import com.example.maiakotlin.TournamentBracket
 import com.example.maiakotlin.TournamentController
 import com.example.maiakotlin.TournamentPairing
 import com.example.maiakotlin.chess.BoardState
+import com.example.maiakotlin.chess.ChessPiece
 import com.example.maiakotlin.chess.ChessRules
+import com.example.maiakotlin.chess.PieceRole
 import com.example.maiakotlin.chess.Square
 import com.example.maiakotlin.ui.theme.*
 import kotlin.math.roundToInt
@@ -417,7 +420,7 @@ private fun SpectatorBoard(
             } else {
                 val sideToMove = if (board.isWhiteTurn) "White" else "Black"
                 Text(
-                    text = "$side to move",
+                    text = "$sideToMove to move",
                     fontSize = 12.sp,
                     color = TextMuted
                 )
@@ -500,5 +503,6 @@ private fun pieceChar(piece: ChessPiece): String {
         PieceRole.Rook -> if (piece.isWhite) "♖" else "♜"
         PieceRole.Queen -> if (piece.isWhite) "♕" else "♛"
         PieceRole.King -> if (piece.isWhite) "♔" else "♚"
+        else -> "?"
     }
 }
