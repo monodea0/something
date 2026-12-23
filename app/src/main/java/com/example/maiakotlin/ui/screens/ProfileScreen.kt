@@ -335,7 +335,8 @@ fun ProfileScreen(
                 StatChip(label = "WINS", value = "$wins", accent = Color(0xFF81C784), modifier = Modifier.weight(1f))
                 StatChip(label = "DRAWS", value = "$draws", accent = TextPrimary, modifier = Modifier.weight(1f))
                 StatChip(label = "LOSSES", value = "$losses", accent = Color(0xFFE57373), modifier = Modifier.weight(1f))
-                StatChip(label = "GAMES", value = "${state.recentGames.size}", accent = ActiveAmber, modifier = Modifier.weight(1f))
+                StatChip(label = "GAMES", value = "${poolGames.size}", accent = ActiveAmber, modifier = Modifier.weight(1f))
+                StatChip(label = "MEDIAN", value = medianElo, accent = ActiveAmber, modifier = Modifier.weight(1f))
                 StatChip(label = "TOURNAMENT", value = "${state.tournamentElo}", accent = ActiveAmber, modifier = Modifier.weight(1f))
             }
         }
