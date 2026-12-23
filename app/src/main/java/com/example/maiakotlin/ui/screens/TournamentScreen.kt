@@ -9,7 +9,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -113,7 +113,7 @@ fun TournamentScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.PlayArrow,
+                            imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = "Play / Watch",
                             tint = ActiveAmber
                         )
@@ -481,7 +481,7 @@ private fun SpectatorBoard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.PlayArrow,
+                            imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = "Next move",
                             tint = ActiveAmber
                         )
