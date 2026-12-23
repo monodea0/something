@@ -1072,7 +1072,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     humanName = "You",
                     humanElo = humanElo
                 )
-                pairings = pairings + hikaruPairing
+                pairings = pairings + listOf(hikaruPairing)
                 hikaruSpawned = true
             }
         }
