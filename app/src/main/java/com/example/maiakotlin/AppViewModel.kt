@@ -53,7 +53,8 @@ data class CompletedGameSummary(
     val resultLabel: String,
     val dateLabel: String,
     val fen: String = BoardState.START_FEN,
-    val pgn: String = ""
+    val pgn: String = "",
+    val pool: RatingPool = RatingPool.Rapid
 )
 
 data class UnratedTournamentRecord(
