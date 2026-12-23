@@ -109,6 +109,7 @@ fun HomeScreen(
         mutableStateOf(
             if (tournamentPairings.isNotEmpty()) tournamentPairings
             else TournamentController.createRoundRobin(
+                humanName = "You",
                 humanElo = state.playerRating.roundToInt(),
                 bracket = localBracket
             )
@@ -464,6 +465,7 @@ fun HomeScreen(
                 onSelectBracket = { chosen ->
                     localBracket = chosen
                     localPairings = TournamentController.createRoundRobin(
+                        humanName = "You",
                         humanElo = state.playerRating.roundToInt(),
                         bracket = chosen
                     )
@@ -477,6 +479,7 @@ fun HomeScreen(
                 },
                 onReset = {
                     localPairings = TournamentController.createRoundRobin(
+                        humanName = "You",
                         humanElo = state.playerRating.roundToInt(),
                         bracket = localBracket,
                         shuffleSeats = true
