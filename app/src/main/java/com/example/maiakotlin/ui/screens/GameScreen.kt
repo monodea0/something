@@ -282,6 +282,14 @@ fun GameScreen(
             confirmButton = {}
         )
     }
+
+    if (state.gameResult != null && !state.gameActive) {
+        GameOverOverlay(
+            state = state,
+            onClose = onNavigateHome,
+            animatedVisibilityScope = animatedVisibilityScope
+        )
+    }
 }
 
 @Composable
@@ -658,6 +666,151 @@ private fun computeCapturedPieces(
             PieceRole.Bishop, PieceRole.Knight -> 3
             PieceRole.Pawn -> 1
             PieceRole.King -> 0
+        }
+    }
+}
+
+@Composable
+private fun GameOverOverlay(
+    state: AppUiState,
+    onClose: () -> Unit,
+    animatedVisibilityScope: AnimatedVisibilityScope
+) {
+    val result = state.gameResult ?: return
+    val isDraw = result == GameResult.Draw
+
+    val playerWon: Boolean? = when (result) {
+        GameResult.WhiteWins -> if (state.playerIsWhite) true else false
+        GameResult.BlackWins -> if (!state.playerIsWhite) true else false
+        GameResult.Draw -> null
+    }
+
+    // Losing side is White when: player is White and lost, OR player is Black and won (Maia is White and lost)
+    val losingSideIsWhite = if (isDraw) false else (state.playerIsWhite != (playerWon == true))
+    val losingKingChar = if (losingSideIsWhite) "♔" else "♚"
+    val losingKingColor = if (losingSideIsWhite) Color(0xFFFFFDF9) else Color(0xFF14110E)
+
+    val resultText = when {
+        isDraw -> "Draw"
+        playerWon == true -> "You Win!"
+        else -> "You Lose!"
+    }
+    val resultColor = when {
+        isDraw -> ActiveAmber
+        playerWon == true -> Color(0xFF72C98B)
+        else -> Color(0xFFE05252)
+    }
+
+    val previousElo = state.previousPlayerRating.roundToInt()
+    val updatedElo = state.playerRating.roundToInt()
+    val eloChanged = previousElo != updatedElo
+
+    val arrowScale by animateFloatAsState(
+        targetValue = if (eloChanged) 1.3f else 1.0f,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "elo-arrow"
+    )
+
+    AnimatedVisibility(
+        visible = true,
+        enter = fadeIn(animationSpec = tween(durationMillis = 400)),
+        exit = fadeOut(animationSpec = tween(durationMillis = 300)),
+        animatedVisibilityScope = animatedVisibilityScope
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .zIndex(200f),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = resultText,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = resultColor
+                )
+
+                if (!isDraw) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = losingKingChar,
+                        fontSize = 96.sp,
+                        color = losingKingColor
+                    )
+                        .graphicsLayer { rotationZ = 90f }
+                    Text(
+                        text = "Losing king down",
+                        fontSize = 13.sp,
+                        color = TextMuted
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(32.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(text = "Maia", fontSize = 14.sp, color = TextMuted)
+                        Text(
+                            text = "${state.targetElo}",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Text(
+                        text = "→",
+                        fontSize = 30.sp,
+                        color = ActiveAmber,
+                        modifier = Modifier
+                            .graphicsLayer { scaleX = arrowScale; scaleY = arrowScale }
+                            .padding(vertical = 4.dp)
+                    )
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text(text = "You", fontSize = 14.sp, color = TextMuted)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "$previousElo",
+                                fontSize = 22.sp,
+                                color = if (eloChanged) TextMuted else TextPrimary
+                            )
+                            if (eloChanged) {
+                                Text(
+                                    text = " → $updatedElo",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ActiveAmber
+                                )
+                            } else {
+                                Text(
+                                    text = " → $updatedElo",
+                                    fontSize = 22.sp,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(40.dp))
+
+                Button(
+                    onClick = onClose,
+                    modifier = Modifier.width(120.dp)
+                ) {
+                    Text("Back to Menu", color = TextPrimary)
+                }
+            }
         }
     }
 }
