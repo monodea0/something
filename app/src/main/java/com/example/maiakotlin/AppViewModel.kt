@@ -28,6 +28,9 @@ import com.example.maiakotlin.rating.Glicko2
 import com.example.maiakotlin.rating.RatingPoint
 import com.example.maiakotlin.rating.RatingPool
 import com.example.maiakotlin.session.SessionRepository
+import com.example.maiakotlin.TournamentBracket
+import com.example.maiakotlin.TournamentController
+import com.example.maiakotlin.TournamentPairing
 import kotlin.random.Random
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -49,6 +52,14 @@ data class CompletedGameSummary(
     val dateLabel: String,
     val fen: String = BoardState.START_FEN,
     val pgn: String = ""
+)
+
+data class UnratedTournamentRecord(
+    val id: String,
+    val bracketTitle: String,
+    val completedAt: Long,
+    val score: Double,
+    val gamesPlayed: Int
 )
 
 data class AppUiState(
@@ -99,7 +110,18 @@ data class AppUiState(
     val spectatorWhiteElo: Int = 0,
     val spectatorBlackElo: Int = 0,
     val spectatorBoard: BoardState = BoardState.initial(),
-    val spectatorResult: String? = null
+    val spectatorResult: String? = null,
+    val tournamentMode: String? = null,
+    val tournamentElo: Int = 1500,
+    val tournamentStartTime: Long? = null,
+    val tournamentTakebacksUsed: Int = 0,
+    val tournamentBracket: TournamentBracket? = null,
+    val tournamentPairings: List<TournamentPairing> = emptyList(),
+    val tournamentResults: Map<String, String> = emptyMap(),
+    val tournamentHikaruSpawned: Boolean = false,
+    val tournamentPaused: Boolean = false,
+    val tournamentPausedAt: Long? = null,
+    val unratedTournaments: List<UnratedTournamentRecord> = emptyList()
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -953,6 +975,232 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 spectatorResult = if (newStatus.isGameOver && newStatus.resultString != null) newStatus.resultString else null
             )
         }
+    }
+
+    fun startTournament(
+        mode: String,
+        bracket: TournamentBracket,
+        humanElo: Int
+    ) {
+        val now = System.currentTimeMillis()
+        val startTime = if (mode == "rated") now else null
+        var pairings = TournamentController.createRoundRobin(
+            humanName = "You",
+            humanElo = humanElo,
+            bracket = bracket,
+            maiaElos = bracket.maiaElos
+        )
+
+        var hikaruSpawned = false
+        if (mode == "rated" && TournamentController.bracketNeedsHikaru(bracket) && !uiState.tournamentHikaruSpawned) {
+            val roll = Random(System.nanoTime()).nextInt(10) + 1
+            if (roll <= 5) { // 1-in-5 to 1-in-10 chance (using 1-in-5 here)
+                val roundNum = (pairings.maxOfOrNull { it.round } ?: 1) + 1
+                val hikaruPairing = TournamentController.createHikaruPairing(
+                    round = roundNum,
+                    humanId = "human",
+                    humanName = "You",
+                    humanElo = humanElo
+                )
+                pairings = pairings + hikaruPairing
+                hikaruSpawned = true
+            }
+        }
+
+        uiState = uiState.copy(
+            tournamentMode = mode,
+            tournamentElo = humanElo,
+            tournamentStartTime = startTime,
+            tournamentTakebacksUsed = 0,
+            tournamentBracket = bracket,
+            tournamentPairings = pairings,
+            tournamentResults = emptyMap(),
+            tournamentHikaruSpawned = hikaruSpawned,
+            tournamentPaused = false,
+            tournamentPausedAt = null
+        )
+    }
+
+    fun redrawTournament(forfeit: Boolean = false) {
+        val currentBracket = uiState.tournamentBracket ?: return
+        val currentMode = uiState.tournamentMode ?: return
+        val humanElo = uiState.tournamentElo
+
+        if (!forfeit) {
+            // Check if all games are played
+            val unplayed = uiState.tournamentPairings.filter { it.result == null }
+            if (unplayed.isNotEmpty()) {
+                // Block redraw unless user forfeits
+                return
+            }
+        }
+
+        // If forfeiting, count all unplayed games as losses toward Tournament Elo
+        if (forfeit && currentMode == "rated") {
+            val unplayed = uiState.tournamentPairings.filter { it.result == null }
+            var eloDelta = 0
+            for (p in unplayed) {
+                val humanIsWhite = p.white.id == "human"
+                val opponentElo = if (humanIsWhite) p.black.elo else p.white.elo
+                // Loss: -25 per unplayed game (simplified)
+                eloDelta -= 25
+                // Record as loss
+                val result = if (humanIsWhite) "0-1" else "1-0"
+                uiState = uiState.copy(
+                    tournamentResults = uiState.tournamentResults + (p.id to result)
+                )
+            }
+            uiState = uiState.copy(tournamentElo = (uiState.tournamentElo + eloDelta).coerceAtLeast(100))
+        }
+
+        // Redraw
+        var pairings = TournamentController.createRoundRobin(
+            humanName = "You",
+            humanElo = humanElo,
+            bracket = currentBracket,
+            maiaElos = currentBracket.maiaElos
+        )
+
+        var hikaruSpawned = false
+        if (currentMode == "rated" && TournamentController.bracketNeedsHikaru(currentBracket)) {
+            val roll = Random(System.nanoTime()).nextInt(10) + 1
+            if (roll <= 5) {
+                val roundNum = (pairings.maxOfOrNull { it.round } ?: 1) + 1
+                val hikaruPairing = TournamentController.createHikaruPairing(
+                    round = roundNum,
+                    humanId = "human",
+                    humanName = "You",
+                    humanElo = humanElo
+                )
+                pairings = pairings + hikaruPairing
+                hikaruSpawned = true
+            }
+        }
+
+        uiState = uiState.copy(
+            tournamentMode = currentMode,
+            tournamentElo = humanElo,
+            tournamentStartTime = if (currentMode == "rated") System.currentTimeMillis() else null,
+            tournamentTakebacksUsed = 0,
+            tournamentBracket = currentBracket,
+            tournamentPairings = pairings,
+            tournamentResults = emptyMap(),
+            tournamentHikaruSpawned = hikaruSpawned,
+            tournamentPaused = false,
+            tournamentPausedAt = null
+        )
+    }
+
+    fun forfeitTournament() {
+        redrawTournament(forfeit = true)
+    }
+
+    fun setTournamentResult(pairingId: String, result: String) {
+        val pairing = uiState.tournamentPairings.find { it.id == pairingId } ?: return
+
+        // Update result in pairings
+        val updatedPairings = uiState.tournamentPairings.map { p ->
+            if (p.id == pairingId) p.copy(result = result) else p
+        }
+
+        // Update Tournament Elo (rated only)
+        var newElo = uiState.tournamentElo
+        if (uiState.tournamentMode == "rated") {
+            val humanIsWhite = pairing.white.id == "human"
+            val opponentElo = if (humanIsWhite) pairing.black.elo else pairing.white.elo
+            val score = when (result) {
+                "1-0" -> if (humanIsWhite) 1.0 else 0.0
+                "0-1" -> if (!humanIsWhite) 1.0 else 0.0
+                "1/2-1/2" -> 0.5
+                else -> 0.0
+            }
+            val expected = 1.0 / (1.0 + 10.0.pow((opponentElo - newElo) / 400.0))
+            val delta = ((score - expected) * 32).roundToInt()
+            newElo = (newElo + delta).coerceAtLeast(100).coerceAtMost(3000)
+        }
+
+        // If unrated and all games complete, save to unrated tournaments
+        if (uiState.tournamentMode == "unrated") {
+            val allComplete = updatedPairings.all { it.result != null }
+            if (allComplete) {
+                val totalScore = updatedPairings.sumOf { p ->
+                    when (p.result) {
+                        "1-0" -> if (p.white.id == "human") 1 else 0
+                        "0-1" -> if (p.black.id == "human") 1 else 0
+                        "1/2-1/2" -> 0.5
+                        else -> 0
+                    }
+                }.toDouble()
+                val record = UnratedTournamentRecord(
+                    id = "unrated_${System.currentTimeMillis()}",
+                    bracketTitle = uiState.tournamentBracket?.title ?: "Unknown",
+                    completedAt = System.currentTimeMillis(),
+                    score = totalScore,
+                    gamesPlayed = updatedPairings.size
+                )
+                uiState = uiState.copy(
+                    unratedTournaments = listOf(record) + uiState.unratedTournaments,
+                    tournamentMode = null,
+                    tournamentPairings = emptyList(),
+                    tournamentResults = emptyMap(),
+                    tournamentBracket = null,
+                    tournamentStartTime = null,
+                    tournamentTakebacksUsed = 0,
+                    tournamentHikaruSpawned = false
+                )
+                return
+            }
+        }
+
+        uiState = uiState.copy(
+            tournamentPairings = updatedPairings,
+            tournamentResults = uiState.tournamentResults + (pairingId to result),
+            tournamentElo = newElo
+        )
+    }
+
+    fun pauseTournament() {
+        if (uiState.tournamentMode == null || uiState.tournamentPaused) return
+        uiState = uiState.copy(
+            tournamentPaused = true,
+            tournamentPausedAt = System.currentTimeMillis()
+        )
+    }
+
+    fun resumeTournament() {
+        if (!uiState.tournamentPaused) return
+        val pauseDuration = System.currentTimeMillis() - (uiState.tournamentPausedAt ?: 0L)
+        // Extend deadline by pause duration
+        val newStartTime = (uiState.tournamentStartTime ?: 0L) + pauseDuration
+        uiState = uiState.copy(
+            tournamentPaused = false,
+            tournamentPausedAt = null,
+            tournamentStartTime = newStartTime
+        )
+    }
+
+    fun isTournamentExpired(): Boolean {
+        if (uiState.tournamentMode != "rated") return false
+        val startTime = uiState.tournamentStartTime ?: return false
+        val threeDaysMs = 3L * 24 * 60 * 60 * 1000
+        return System.currentTimeMillis() - startTime > threeDaysMs
+    }
+
+    fun tournamentDaysRemaining(): Int {
+        if (uiState.tournamentMode != "rated") return 0
+        val startTime = uiState.tournamentStartTime ?: return 0
+        val threeDaysMs = 3L * 24 * 60 * 60 * 1000
+        val remaining = threeDaysMs - (System.currentTimeMillis() - startTime)
+        return (remaining / (24 * 60 * 60 * 1000)).coerceAtLeast(0).toInt()
+    }
+
+    fun isBracketUnlocked(bracket: TournamentBracket): Boolean {
+        return bracket.isUnlocked(uiState.tournamentElo)
+    }
+
+    fun tournamentTakebacksRemaining(): Int {
+        if (uiState.tournamentMode == "unrated") return Int.MAX_VALUE
+        return 0 // Rated: zero takebacks
     }
 
     private fun concludeGame(result: GameResult, reason: String) {
