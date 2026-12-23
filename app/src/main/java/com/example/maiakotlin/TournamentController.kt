@@ -8,29 +8,61 @@ enum class TournamentBracket(
     val title: String,
     val subtitle: String,
     val maiaElos: List<Int>,
-    val allowMirrorMatches: Boolean = false
+    val allowMirrorMatches: Boolean = false,
+    val isUnlocked: (Int) -> Boolean = { _ -> true }
 ) {
-    NoobOpen(
-        title = "Noob Open",
+    ClubCircuit(
+        title = "Club Circuit",
         subtitle = "1100–1400 • Entry ladder",
         maiaElos = listOf(1100, 1200, 1300, 1400)
     ),
-    ClubCircuit(
-        title = "Club Circuit",
+    Intermediate(
+        title = "Intermediate",
         subtitle = "1300–1700 • Mixed field",
-        maiaElos = listOf(1300, 1500, 1600, 1700)
+        maiaElos = listOf(1300, 1500, 1600, 1700),
+        isUnlocked = { tElo -> tElo >= 1300 }
     ),
     Masters(
         title = "Masters",
         subtitle = "1700–2100 • Contenders",
-        maiaElos = listOf(1700, 1900, 2000, 2100)
+        maiaElos = listOf(1700, 1900, 2000, 2100),
+        isUnlocked = { tElo -> tElo >= 1700 }
     ),
     WorldChampionship(
         title = "World Championship",
         subtitle = "Top Maias + mirror clones",
         maiaElos = listOf(1900, 1900, 2100, 2100, 2300, 2500),
-        allowMirrorMatches = true
+        allowMirrorMatches = true,
+        isUnlocked = { tElo -> tElo >= 1900 }
     )
+}
+
+data class HikaruPlayer(
+    val id: String = "hikaru",
+    val name: String = "Hikaru",
+    val elo: Int = 2600
+)
+
+fun createHikaruPairing(
+    round: Int,
+    humanId: String,
+    humanName: String,
+    humanElo: Int,
+    hikaruColor: Boolean = true
+): TournamentPairing {
+    val hikaru = TournamentPlayer(HikaruPlayer().id, HikaruPlayer().name, HikaruPlayer().elo, isHuman = false)
+    val human = TournamentPlayer(humanId, humanName, humanElo, isHuman = true)
+    val (w, b) = if (hikaruColor) hikaru to human else human to hikaru
+    return TournamentPairing(
+        id = "hikaru_r${round}_${w.id}_${b.id}",
+        round = round,
+        white = w,
+        black = b
+    )
+}
+
+fun bracketNeedsHikaru(bracket: TournamentBracket): Boolean {
+    return bracket == TournamentBracket.ClubCircuit || bracket == TournamentBracket.Intermediate
 }
 
 data class TournamentPlayer(
