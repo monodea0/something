@@ -1114,7 +1114,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 "1/2-1/2" -> 0.5
                 else -> 0.0
             }
-            val expected = 1.0 / (1.0 + 10.0.pow((opponentElo - newElo) / 400.0))
+            val expected = 1.0 / (1.0 + Math.pow(10.0, (opponentElo - newElo) / 400.0))
             val delta = ((score - expected) * 32).roundToInt()
             newElo = (newElo + delta).coerceAtLeast(100).coerceAtMost(3000)
         }
@@ -1125,12 +1125,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (allComplete) {
                 val totalScore = updatedPairings.sumOf { p ->
                     when (p.result) {
-                        "1-0" -> if (p.white.id == "human") 1 else 0
-                        "0-1" -> if (p.black.id == "human") 1 else 0
+                        "1-0" -> if (p.white.id == "human") 1.0 else 0.0
+                        "0-1" -> if (p.black.id == "human") 1.0 else 0.0
                         "1/2-1/2" -> 0.5
-                        else -> 0
+                        else -> 0.0
                     }
-                }.toDouble()
+                }
                 val record = UnratedTournamentRecord(
                     id = "unrated_${System.currentTimeMillis()}",
                     bracketTitle = uiState.tournamentBracket?.title ?: "Unknown",
