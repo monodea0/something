@@ -417,7 +417,7 @@ fun ProfileScreen(
                             modifier = Modifier.padding(top = 8.dp)
                         )
                     } else {
-                        items(state.unratedTournaments, key = { it.id }) { record ->
+                        state.unratedTournaments.forEach { record ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
