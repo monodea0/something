@@ -33,8 +33,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -737,24 +735,17 @@ private fun GameOverOverlay(
 
                 if (!isDraw) {
                     Spacer(modifier = Modifier.height(16.dp))
-                    Box(
-                        modifier = Modifier.drawBehind {
-                            rotate(degrees = 90f) {
-                                drawContent()
-                            }
-                        }
-                    ) {
-                        Text(
-                            text = losingKingChar,
-                            fontSize = 96.sp,
-                            color = losingKingColor
-                        )
-                        Text(
-                            text = "Losing king down",
-                            fontSize = 13.sp,
-                            color = TextMuted
-                        )
-                    }
+                    Text(
+                        text = losingKingChar,
+                        fontSize = 96.sp,
+                        color = losingKingColor,
+                        modifier = Modifier.graphicsLayer(rotationZ = 90f)
+                    )
+                    Text(
+                        text = "Losing king down",
+                        fontSize = 13.sp,
+                        color = TextMuted
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(32.dp))
