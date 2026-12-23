@@ -431,6 +431,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             "Your turn"
         }
 
+        // Dynamic matchmaking for rated/ladder games: closest Maia bot, random tie-break
+        if ((uiState.rated || uiState.ladderEnabled) && !isUnlimited) {
+            selectDynamicOpponent(poolFor(preset))
+        }
+
         uiState = uiState.copy(
             board = fresh,
             viewedPly = 0,
