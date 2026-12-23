@@ -91,7 +91,8 @@ data class AppUiState(
     val showLegalHints: Boolean = true,
     val importedModel: ImportedModelInfo? = null,
     val isImportingModel: Boolean = false,
-    val modelStatusMessage: String? = null
+    val modelStatusMessage: String? = null,
+    val selectedGameId: String? = null
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -797,21 +798,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportLatestPgn(): String {
-        val latest = uiState.recentGames.firstOrNull()
-        val moves = if (uiState.board.moveHistory.isNotEmpty()) {
-            uiState.board.moveHistory
-        } else if (latest != null && latest.pgn.isNotBlank()) {
-            latest.pgn.split(" ")
-        } else {
-            emptyList()
+        // Priority 1: Active game currently on the board
+        if (uiState.board.moveHistory.isNotEmpty()) {
+            return buildPgn(
+                moves = uiState.board.moveHistory,
+                white = if (uiState.playerIsWhite) "You" else "Maia (${uiState.targetElo})",
+                black = if (uiState.playerIsWhite) "Maia (${uiState.targetElo})" else "You",
+                result = uiState.gameResult?.pgnTag ?: "*"
+            )
         }
-        val white = if (uiState.playerIsWhite) "You" else "Maia (${uiState.targetElo})"
-        val black = if (uiState.playerIsWhite) "Maia (${uiState.targetElo})" else "You"
-        val res = uiState.gameResult?.pgnTag ?: latest?.resultLabel ?: "*"
+
+        // Priority 2: A specific game selected from history
+        uiState.selectedGameId?.let { id ->
+            uiState.recentGames.find { it.id == id }?.takeIf { it.pgn.isNotBlank() }?.let { game ->
+                return buildPgn(
+                    moves = game.pgn.split(" "),
+                    white = "You",
+                    black = "Maia",
+                    result = game.resultLabel
+                )
+            }
+        }
+
+        // Priority 3: Fall back to the most recent game
+        val latest = uiState.recentGames.firstOrNull()
+        if (latest != null && latest.pgn.isNotBlank()) {
+            return buildPgn(
+                moves = latest.pgn.split(" "),
+                white = "You",
+                black = "Maia",
+                result = latest.resultLabel
+            )
+        }
+
+        // Priority 4: Nothing to export
+        return buildPgn(moves = emptyList(), white = "You", black = "Maia", result = "*")
+    }
+
+    private fun buildPgn(moves: List<String>, white: String, black: String, result: String): String {
         val body = moves.chunked(2).mapIndexed { i, pair ->
             "${i + 1}. ${pair.joinToString(" ")}"
         }.joinToString(" ")
-        return "[Event \"Maia Kotlin Game\"]\n[White \"$white\"]\n[Black \"$black\"]\n[Result \"$res\"]\n\n$body $res".trim()
+        return "[Event \"Maia Kotlin Game\"]\n[White \"$white\"]\n[Black \"$black\"]\n[Result \"$result\"]\n\n$body $result".trim()
     }
 
     fun stepViewedPly(delta: Int) {
@@ -951,6 +979,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteGame(id: String) {
         val next = uiState.recentGames.filterNot { it.id == id }
         uiState = uiState.copy(recentGames = next)
+    }
+
+    fun selectGameForExport(gameId: String?) {
+        uiState = uiState.copy(selectedGameId = gameId)
     }
 
     fun setSoundEnabled(enabled: Boolean) {
