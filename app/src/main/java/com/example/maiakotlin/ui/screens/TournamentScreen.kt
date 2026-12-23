@@ -610,7 +610,7 @@ private fun BracketTabs(
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (selected) ActiveAmber else PillSurface,
                     contentColor = if (selected) TextPrimary else TextMuted,
-                    disabledBackgroundColor = PillSurface.copy(alpha = 0.5f),
+                    disabledContainerColor = PillSurface.copy(alpha = 0.5f),
                     disabledContentColor = TextMuted.copy(alpha = 0.5f)
                 ),
                 enabled = selected || unlocked
