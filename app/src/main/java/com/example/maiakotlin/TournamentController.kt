@@ -89,7 +89,6 @@ object TournamentController {
     }
 
     fun createRoundRobin(
-    fun createRoundRobin(
         humanName: String = "You",
         humanElo: Int = 1500,
         bracket: TournamentBracket = TournamentBracket.ClubCircuit,
