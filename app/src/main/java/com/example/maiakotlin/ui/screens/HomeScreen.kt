@@ -75,6 +75,7 @@ fun HomeScreen(
     onSetTournamentResult: (pairingId: String, result: String) -> Unit = { _, _ -> },
     onPlayTournamentPairing: (TournamentPairing) -> Unit = {},
     onResetTournament: () -> Unit = {},
+    onGameSelectedForExport: (String?) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope
 ) {
@@ -124,6 +125,9 @@ fun HomeScreen(
     )
 
     var previewedGameId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(previewedGameId) {
+        onGameSelectedForExport(previewedGameId)
+    }
     val previewedGame = state.recentGames.find { it.id == previewedGameId }
     val miniBoardState = remember(previewedGame?.fen, state.setupFen) {
         if (previewedGame != null) {
