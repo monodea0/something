@@ -143,6 +143,16 @@ object Glicko2 {
         )
     }
 
+    private fun streakMultiplier(streak: Int): Double {
+        return when (streak) {
+            1 -> 1.0
+            2 -> 1.1
+            3 -> 1.2
+            4 -> 1.3
+            else -> 1.5
+        }
+    }
+
     fun recordGame(
         context: Context,
         opponentRating: Double,
