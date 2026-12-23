@@ -33,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -740,7 +741,7 @@ private fun GameOverOverlay(
                         fontSize = 96.sp,
                         color = losingKingColor
                     )
-                        .graphicsLayer { rotationZ = 90f }
+                        .rotate(90f)
                     Text(
                         text = "Losing king down",
                         fontSize = 13.sp,
