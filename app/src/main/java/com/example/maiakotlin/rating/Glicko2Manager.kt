@@ -54,6 +54,9 @@ object Glicko2 {
     private const val KEY_RD = "rd"
     private const val KEY_VOLATILITY = "volatility"
     private const val KEY_HISTORY = "history"
+    private const val KEY_CONSECUTIVE_WINS = "consecutive_wins"
+    private const val RD_DECAY_FACTOR = 1.02
+    private const val MAX_RD = 350.0
 
     private fun g(phi: Double): Double =
         1.0 / sqrt(1.0 + (3.0 * phi * phi) / (PI * PI))
