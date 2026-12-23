@@ -69,6 +69,7 @@ data class AppUiState(
     val rated: Boolean = false,
     val ladderEnabled: Boolean = false,
     val targetElo: Int = 1500,
+    val opponentTrueElo: Int = 1500,
     val preferredSide: PlayerSide = PlayerSide.White,
     val sideChoice: PlayerSide = PlayerSide.White,
     val selectedTime: TimePreset = TimePreset.Rapid10_0,
