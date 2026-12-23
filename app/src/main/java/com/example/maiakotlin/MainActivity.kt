@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                             startActivity(Intent.createChooser(share, "Share PGN"))
                                         },
+                                        onGameSelectedForExport = vm::selectGameForExport,
                                         sharedTransitionScope = this@SharedTransitionLayout,
                                         animatedVisibilityScope = this
                                     )
