@@ -28,6 +28,7 @@ import com.example.maiakotlin.rating.Glicko2
 import com.example.maiakotlin.rating.RatingPoint
 import com.example.maiakotlin.rating.RatingPool
 import com.example.maiakotlin.session.SessionRepository
+import kotlin.random.Random
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,7 +94,12 @@ data class AppUiState(
     val isImportingModel: Boolean = false,
     val modelStatusMessage: String? = null,
     val selectedGameId: String? = null,
-    val previousPlayerRating: Float = 0f
+    val previousPlayerRating: Float = 0f,
+    val spectatorMode: Boolean = false,
+    val spectatorWhiteElo: Int = 0,
+    val spectatorBlackElo: Int = 0,
+    val spectatorBoard: BoardState = BoardState.initial(),
+    val spectatorResult: String? = null
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -867,6 +873,86 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun offerDraw() {
         if (!uiState.gameActive || uiState.gameResult != null) return
         uiState = uiState.copy(statusBanner = "Maia declined draw")
+    }
+
+    fun startSpectatorMatch(whiteElo: Int, blackElo: Int) {
+        gameGeneration++
+        uiState = uiState.copy(
+            spectatorMode = true,
+            spectatorWhiteElo = whiteElo,
+            spectatorBlackElo = blackElo,
+            spectatorBoard = BoardState.initial(),
+            spectatorResult = null
+        )
+        advanceSpectatorMove()
+    }
+
+    fun stopSpectatorMatch() {
+        gameGeneration++
+        uiState = uiState.copy(
+            spectatorMode = false,
+            spectatorWhiteElo = 0,
+            spectatorBlackElo = 0,
+            spectatorBoard = BoardState.initial(),
+            spectatorResult = null
+        )
+    }
+
+    fun advanceSpectatorMove() {
+        if (!uiState.spectatorMode) return
+
+        val board = uiState.spectatorBoard
+        val status = ChessRules.evaluateStatus(board)
+        if (status.isGameOver && status.resultString != null) {
+            uiState = uiState.copy(spectatorResult = status.resultString)
+            return
+        }
+
+        val legalMoves = ChessRules.generateLegalMoves(board)
+        if (legalMoves.isEmpty()) {
+            uiState = uiState.copy(spectatorResult = "Draw")
+            return
+        }
+
+        val uciMap = legalMoves.associateBy { move -> move.toUci() }
+        val selfElo = if (board.isWhiteTurn) uiState.spectatorWhiteElo else uiState.spectatorBlackElo
+        val opponentElo = if (board.isWhiteTurn) uiState.spectatorBlackElo else uiState.spectatorWhiteElo
+
+        viewModelScope.launch {
+            val prediction = runCatching {
+                maiaEngine.predict(
+                    positions = listOf(board.toFen()),
+                    selfElo = selfElo,
+                    opponentElo = opponentElo
+                )
+            }.getOrNull()
+
+            if (!uiState.spectatorMode) return@launch
+
+            val chosenUci = if (prediction != null) {
+                val logits = prediction.moveLogits
+                uiState.maiaPersonality.sampleMove(
+                    legalMoves = uciMap.keys.toList(),
+                    logitForMove = { uci ->
+                        val idx = moveIndexForUci(uci, blackToMove = !board.isWhiteTurn)
+                        if (idx in logits.indices) logits[idx].toDouble() else Double.NEGATIVE_INFINITY
+                    },
+                    tieBreakKey = { it },
+                    fen = board.toFen()
+                )
+            } else {
+                uciMap.keys.random()
+            }
+
+            val chosenMove = uciMap[chosenUci] ?: uciMap.values.random()
+            val moved = board.tryApplyMove(chosenMove.from, chosenMove.to, chosenMove.promotion) ?: board
+
+            val newStatus = ChessRules.evaluateStatus(moved)
+            uiState = uiState.copy(
+                spectatorBoard = moved,
+                spectatorResult = if (newStatus.isGameOver && newStatus.resultString != null) newStatus.resultString else null
+            )
+        }
     }
 
     private fun concludeGame(result: GameResult, reason: String) {
