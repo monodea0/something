@@ -432,7 +432,7 @@ fun TournamentScreen(
                     }
                 }
 
-                rounds.forEach { (roundNum, roundPairings) ->
+                for ((roundNum, roundPairings) in rounds.entries) {
                     item {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
