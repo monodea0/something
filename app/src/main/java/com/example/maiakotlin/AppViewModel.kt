@@ -92,7 +92,8 @@ data class AppUiState(
     val importedModel: ImportedModelInfo? = null,
     val isImportingModel: Boolean = false,
     val modelStatusMessage: String? = null,
-    val selectedGameId: String? = null
+    val selectedGameId: String? = null,
+    val previousPlayerRating: Float = 0f
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -871,6 +872,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun concludeGame(result: GameResult, reason: String) {
         gameGeneration++
         clockJob?.cancel()
+        val previousRating = uiState.playerRating
         val scoreForPlayer = when (result) {
             GameResult.WhiteWins -> if (uiState.playerIsWhite) 1.0 else 0.0
             GameResult.BlackWins -> if (!uiState.playerIsWhite) 1.0 else 0.0
@@ -942,7 +944,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             blitzHistory = nextBlitzHist,
             rapidHistory = nextRapidHist,
             recentGames = listOf(summary) + uiState.recentGames,
-            ratingHistory = nextHistory
+            ratingHistory = nextHistory,
+            previousPlayerRating = previousRating
         )
     }
 
