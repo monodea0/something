@@ -716,8 +716,7 @@ private fun GameOverOverlay(
     AnimatedVisibility(
         visible = true,
         enter = fadeIn(animationSpec = tween(durationMillis = 400)),
-        exit = fadeOut(animationSpec = tween(durationMillis = 300)),
-        animatedVisibilityScope = animatedVisibilityScope
+        exit = fadeOut(animationSpec = tween(durationMillis = 300))
     ) {
         Box(
             modifier = Modifier
@@ -741,7 +740,7 @@ private fun GameOverOverlay(
                         fontSize = 96.sp,
                         color = losingKingColor
                     )
-                        .graphicsLayer { rotation = 90f }
+                        .graphicsLayer { rotationZ = 90f }
                     Text(
                         text = "Losing king down",
                         fontSize = 13.sp,
