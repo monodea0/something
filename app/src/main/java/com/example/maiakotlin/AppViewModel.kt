@@ -1257,7 +1257,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (isRatedGame) {
             val (updated, hist) = Glicko2.recordGame(
                 context = getApplication<Application>(),
-                opponentRating = uiState.targetElo.toDouble(),
+                opponentRating = uiState.opponentTrueElo.toDouble(),
                 score = scoreForPlayer,
                 pool = pool,
                 takebacksUsed = uiState.takebacksUsed
