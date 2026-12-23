@@ -86,17 +86,23 @@ fun ProfileScreen(
         }
     }
 
-    val activeRating = when (selectedPool) {
-        RatingPool.Bullet -> state.bulletRating.roundToInt()
-        RatingPool.Blitz -> state.blitzRating.roundToInt()
-        RatingPool.Rapid -> state.rapidRating.roundToInt()
-        RatingPool.Unlimited -> state.playerRating.roundToInt()
+    val activeRating = when {
+        showAllGames -> state.playerRating.roundToInt()
+        else -> when (selectedPool) {
+            RatingPool.Bullet -> state.bulletRating.roundToInt()
+            RatingPool.Blitz -> state.blitzRating.roundToInt()
+            RatingPool.Rapid -> state.rapidRating.roundToInt()
+            RatingPool.Unlimited -> state.playerRating.roundToInt()
+        }
     }
-    val activeHistory = when (selectedPool) {
-        RatingPool.Bullet -> state.bulletHistory
-        RatingPool.Blitz -> state.blitzHistory
-        RatingPool.Rapid -> state.rapidHistory
-        RatingPool.Unlimited -> state.ratingHistory
+    val activeHistory = when {
+        showAllGames -> state.ratingHistory
+        else -> when (selectedPool) {
+            RatingPool.Bullet -> state.bulletHistory
+            RatingPool.Blitz -> state.blitzHistory
+            RatingPool.Rapid -> state.rapidHistory
+            RatingPool.Unlimited -> state.ratingHistory
+        }
     }
 
     val peakRating = activeHistory.maxOfOrNull { it.rating }?.roundToInt() ?: activeRating
