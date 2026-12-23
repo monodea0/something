@@ -1286,7 +1286,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             resultLabel = result.pgnTag,
             dateLabel = if (uiState.takebacksUsed > 0) "$reason • ${uiState.takebacksUsed} tb" else reason,
             fen = uiState.board.toFen(),
-            pgn = uiState.board.moveHistory.joinToString(" ")
+            pgn = uiState.board.moveHistory.joinToString(" "),
+            pool = pool
         )
 
         // Persist completed game to disk so history survives process death
