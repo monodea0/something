@@ -4,14 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.GridCells
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyVerticalGrid
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -115,7 +113,7 @@ fun TournamentScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                            imageVector = Icons.AutoMirrored.Rounded.PlayArrow,
                             contentDescription = "Play / Watch",
                             tint = ActiveAmber
                         )
@@ -427,36 +425,36 @@ private fun SpectatorBoard(
             }
         }
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(8),
+        Column(
             modifier = Modifier
                 .width(320.dp)
                 .height(320.dp)
                 .background(ObsidianBg)
                 .clip(RoundedCornerShape(8.dp)),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-            horizontalArrangement = Arrangement.spacedBy(1.dp)
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            items(64) { index ->
-                val file = index % 8
-                val rank = 7 - (index / 8)
-                val square = Square(file, rank)
-                val piece = board.pieceAt(square)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(
-                            if ((file + rank) % 2 == 0) LightSquare else DarkSquare
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (piece != null) {
-                        Text(
-                            text = pieceChar(piece),
-                            fontSize = 24.sp,
-                            color = if (piece.isWhite) WhitePieceText else BlackPieceText
-                        )
+            (0 until 8).reversed().forEach { rank ->
+                Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                    (0 until 8).forEach { file ->
+                        val square = Square(file, rank)
+                        val piece = board.pieceAt(square)
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    if ((file + rank) % 2 == 0) LightSquare else DarkSquare
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (piece != null) {
+                                Text(
+                                    text = pieceChar(piece),
+                                    fontSize = 24.sp,
+                                    color = if (piece.isWhite) WhitePieceText else BlackPieceText
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -483,7 +481,7 @@ private fun SpectatorBoard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                            imageVector = Icons.AutoMirrored.Rounded.PlayArrow,
                             contentDescription = "Next move",
                             tint = ActiveAmber
                         )
