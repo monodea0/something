@@ -411,7 +411,8 @@ fun ProfileScreen(
             )
         }
 
-        if (state.recentGames.isEmpty()) {
+        val displayGames = poolGames.reversed()
+        if (displayGames.isEmpty()) {
             item {
                 Text(
                     text = "No games played yet.",
@@ -420,7 +421,7 @@ fun ProfileScreen(
                 )
             }
         } else {
-            items(state.recentGames, key = { it.id }) { game ->
+            items(displayGames, key = { it.id }) { game ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
