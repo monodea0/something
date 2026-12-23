@@ -154,6 +154,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         else -> RatingPool.Rapid
     }
 
+    private val availableMaiaBots = listOf(600, 800, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2300, 2500, 2600)
+
+    private fun selectDynamicOpponent(pool: RatingPool) {
+        val playerElo = when (pool) {
+            RatingPool.Bullet -> uiState.bulletRating
+            RatingPool.Blitz -> uiState.blitzRating
+            RatingPool.Rapid -> uiState.rapidRating
+            RatingPool.Unlimited -> uiState.playerRating
+        }.toInt()
+
+        val minDiff = availableMaiaBots.map { abs(it - playerElo) }.minOrNull ?: 0
+        val tiedBots = availableMaiaBots.filter { abs(it - playerElo) == minDiff }
+        val trueElo = tiedBots.random()
+
+        val jitter = Random.nextInt(101) - 50
+        val displayedElo = (trueElo + jitter).coerceIn(100, 3000)
+
+        uiState = uiState.copy(
+            targetElo = displayedElo,
+            opponentTrueElo = trueElo
+        )
+    }
+
     private fun autoLoadExistingModel(onReady: () -> Unit = {}) {
         val activeFile = MaiaModelStorage.activeModelFile(getApplication<Application>().filesDir)
         if (!activeFile.exists() || activeFile.length() == 0L) {
