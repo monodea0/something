@@ -164,7 +164,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             RatingPool.Unlimited -> uiState.playerRating
         }.toInt()
 
-        val minDiff = availableMaiaBots.map { abs(it - playerElo) }.minOrNull ?: 0
+        val minDiff = availableMaiaBots.map { abs(it - playerElo) }.minOrNull() ?: 0
         val tiedBots = availableMaiaBots.filter { abs(it - playerElo) == minDiff }
         val trueElo = tiedBots.random()
 
