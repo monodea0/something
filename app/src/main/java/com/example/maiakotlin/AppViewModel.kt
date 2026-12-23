@@ -995,7 +995,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (mode == "rated" && TournamentController.bracketNeedsHikaru(bracket) && !uiState.tournamentHikaruSpawned) {
             val roll = Random(System.nanoTime()).nextInt(10) + 1
             if (roll <= 5) { // 1-in-5 to 1-in-10 chance (using 1-in-5 here)
-                val roundNum = (pairings.maxOfOrNull { it.round } ?: 1) + 1
+                val roundNum = (pairings.maxByOrNull { it.round } ?: 1) + 1
                 val hikaruPairing = TournamentController.createHikaruPairing(
                     round = roundNum,
                     humanId = "human",
