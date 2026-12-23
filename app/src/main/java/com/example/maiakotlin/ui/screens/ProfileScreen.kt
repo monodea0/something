@@ -316,6 +316,7 @@ fun ProfileScreen(
                 StatChip(label = "DRAWS", value = "$draws", accent = TextPrimary, modifier = Modifier.weight(1f))
                 StatChip(label = "LOSSES", value = "$losses", accent = Color(0xFFE57373), modifier = Modifier.weight(1f))
                 StatChip(label = "GAMES", value = "${state.recentGames.size}", accent = ActiveAmber, modifier = Modifier.weight(1f))
+                StatChip(label = "TOURNAMENT", value = "${state.tournamentElo}", accent = ActiveAmber, modifier = Modifier.weight(1f))
             }
         }
 
@@ -392,6 +393,62 @@ fun ProfileScreen(
                     }
                 }
                 HorizontalDivider(color = PillBorder)
+            }
+
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "UNRATED TOURNAMENTS (${state.unratedTournaments.size})",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextMuted,
+                        letterSpacing = 1.6.sp
+                    )
+                    if (state.unratedTournaments.isEmpty()) {
+                        Text(
+                            text = "No unrated tournaments completed yet.",
+                            color = TextMuted,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    } else {
+                        items(state.unratedTournaments, key = { it.id }) { record ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = record.bracketTitle,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "${record.score} / ${record.gamesPlayed} • ${java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault()).format(java.util.Date(record.completedAt))}",
+                                        fontSize = 12.sp,
+                                        color = TextMuted
+                                    )
+                                }
+                                Text(
+                                    text = "${(record.score / record.gamesPlayed * 100).roundToInt()}%",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ActiveAmber
+                                )
+                            }
+                            HorizontalDivider(color = PillBorder)
+                        }
+                    }
+                }
             }
         }
     }
