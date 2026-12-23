@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,14 +58,6 @@ fun TournamentScreen(
         )
     }
 
-    val standings = remember(pairings) {
-        TournamentController.computeStandings(pairings)
-    }
-
-    val rounds = remember(pairings) {
-        pairings.groupBy { it.round }.toSortedMap()
-    }
-
     // Read tournament state from ViewModel (null-safe)
     val tournamentMode = vm?.uiState?.tournamentMode
     val tournamentBracket = vm?.uiState?.tournamentBracket
@@ -96,7 +87,7 @@ fun TournamentScreen(
         (remaining / (24 * 60 * 60 * 1000)).coerceAtLeast(0).toInt()
     } else 0
 
-    val bracketUnlocked = vm?.uiState?.let { it.isBracketUnlocked(selectedBracket) } ?: true
+    val bracketUnlocked = vm?.isBracketUnlocked(selectedBracket) ?: true
 
     Column(
         modifier = Modifier
@@ -140,7 +131,7 @@ fun TournamentScreen(
                                 vm.startTournament("rated", selectedBracket, humanElo)
                                 showModeDialog = false
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg)
+                            colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg, contentColor = TextPrimary)
                         ) {
                             Text("Rated", color = TextPrimary, fontWeight = FontWeight.SemiBold)
                         }
@@ -149,7 +140,7 @@ fun TournamentScreen(
                                 vm.startTournament("unrated", selectedBracket, humanElo)
                                 showModeDialog = false
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = PillSurface)
+                            colors = ButtonDefaults.buttonColors(containerColor = PillSurface, contentColor = TextPrimary)
                         ) {
                             Text("Unrated", color = TextPrimary, fontWeight = FontWeight.SemiBold)
                         }
@@ -158,7 +149,6 @@ fun TournamentScreen(
                         text = "Rated: 3-day deadline, zero takebacks, Tournament Elo on the line.\nUnrated: unlimited takebacks, pause anytime, free browsing.",
                         fontSize = 11.sp,
                         color = TextMuted,
-                        textAlign = TextAlign.Center,
                         lineHeight = 16.sp
                     )
                 }
@@ -295,7 +285,7 @@ fun TournamentScreen(
                             onClick = {
                                 if (tournamentPaused) vm.resumeTournament() else vm.pauseTournament()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = PillSurface)
+                            colors = ButtonDefaults.buttonColors(containerColor = PillSurface, contentColor = TextPrimary)
                         ) {
                             Text(if (tournamentPaused) "Resume" else "Pause")
                         }
@@ -501,8 +491,7 @@ fun TournamentScreen(
                     Text(
                         text = "All unplayed games count as losses toward Tournament Elo.",
                         fontSize = 13.sp,
-                        color = TextMuted,
-                        textAlign = TextAlign.Center
+                        color = TextMuted
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -513,7 +502,7 @@ fun TournamentScreen(
                                 vm.forfeitTournament()
                                 showForfeitDialog = false
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE57373).copy(alpha = 0.2f))
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE57373).copy(alpha = 0.2f), contentColor = Color(0xFFE57373))
                         ) {
                             Text("Forfeit", color = Color(0xFFE57373), fontWeight = FontWeight.SemiBold)
                         }
@@ -735,14 +724,14 @@ private fun SpectatorBoard(
             if (result != null) {
                 Button(
                     onClick = onStop,
-                    colors = ButtonDefaults.buttonColors(containerColor = PillSurface)
+                    colors = ButtonDefaults.buttonColors(containerColor = PillSurface, contentColor = TextPrimary)
                 ) {
                     Text("Stop Watching", color = TextPrimary)
                 }
             } else {
                 Button(
                     onClick = onNextMove,
-                    colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg)
+                    colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg, contentColor = TextPrimary)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
