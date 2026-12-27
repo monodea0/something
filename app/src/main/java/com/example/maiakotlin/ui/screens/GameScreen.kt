@@ -62,6 +62,18 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
+private data class BoardArrow(
+    val from: Square,
+    val to: Square,
+    val color: Color
+)
+
+private val ArrowPalette = listOf(
+    Color(0xE0E5A93C), // Amber
+    Color(0xD965B88A), // Muted green
+    Color(0xD96C9BD2)  // Slate blue
+)
+
 @Composable
 @OptIn(ExperimentalSharedTransitionApi::class)
 fun GameScreen(
@@ -386,7 +398,8 @@ private fun GameBoardGrid(
 
     var dragStartSquare by remember { mutableStateOf<Square?>(null) }
     var dragPointerOffset by remember { mutableStateOf<Offset?>(null) }
-    var lingeringArrow by remember { mutableStateOf<Pair<Square, Square>?>(null) }
+    var lingeringArrows by remember { mutableStateOf<List<BoardArrow>>(emptyList()) }
+    var arrowColorIndex by remember { mutableStateOf(0) }
 
     val legalTargets = remember(selectedSquare, board, viewedPly) {
         if (selectedSquare == null) emptySet()
@@ -429,12 +442,8 @@ private fun GameBoardGrid(
                 .pointerInput(board, flipped, viewedPly) {
                     detectDragGestures(
                         onDragStart = { startOffset ->
-                            val sq = offsetToSquare(startOffset)
-                            dragStartSquare = sq
+                            dragStartSquare = offsetToSquare(startOffset)
                             dragPointerOffset = startOffset
-                            if (sq != null) {
-                                onSquareTap(sq)
-                            }
                         },
                         onDrag = { change, _ ->
                             change.consume()
@@ -450,8 +459,14 @@ private fun GameBoardGrid(
                             dragStartSquare = null
                             dragPointerOffset = null
                             if (startSq != null && endSq != null && startSq != endSq) {
-                                lingeringArrow = startSq to endSq
-                                onSquareTap(endSq)
+                                val existingIdx = lingeringArrows.indexOfFirst { it.from == startSq && it.to == endSq }
+                                lingeringArrows = if (existingIdx >= 0) {
+                                    lingeringArrows.filterIndexed { idx, _ -> idx != existingIdx }
+                                } else {
+                                    val color = ArrowPalette[arrowColorIndex % ArrowPalette.size]
+                                    arrowColorIndex = (arrowColorIndex + 1) % ArrowPalette.size
+                                    lingeringArrows + BoardArrow(startSq, endSq, color)
+                                }
                             }
                         }
                     )
@@ -492,7 +507,7 @@ private fun GameBoardGrid(
                                 .fillMaxHeight()
                                 .background(if (isLight) lightSquare else darkSquare)
                                 .clickable {
-                                    lingeringArrow = null
+                                    lingeringArrows = emptyList()
                                     onSquareTap(sq)
                                 }
                                 .zIndex(if (isLastMoveTo) 1f else 0f),
@@ -575,17 +590,16 @@ private fun GameBoardGrid(
                 .fillMaxSize()
                 .zIndex(20f)
         ) {
-            val arrowColor = ActiveAmber.copy(alpha = 0.88f)
             val strokeWidth = cellSizePx * 0.16f
             val headLen = cellSizePx * 0.42f
             val headAngle = Math.toRadians(30.0).toFloat()
 
-            fun drawArrow(startCenter: Offset, endCenter: Offset) {
+            fun drawArrow(startCenter: Offset, endCenter: Offset, color: Color) {
                 val dx = endCenter.x - startCenter.x
                 val dy = endCenter.y - startCenter.y
                 if (dx * dx + dy * dy <= (cellSizePx * 0.25f) * (cellSizePx * 0.25f)) return
                 drawLine(
-                    color = arrowColor,
+                    color = color,
                     start = startCenter,
                     end = endCenter,
                     strokeWidth = strokeWidth,
@@ -606,12 +620,11 @@ private fun GameBoardGrid(
                     lineTo(p2.x, p2.y)
                     close()
                 }
-                drawPath(headPath, color = arrowColor)
+                drawPath(headPath, color = color)
             }
 
-            val linger = lingeringArrow
-            if (linger != null) {
-                drawArrow(squareCenter(linger.first), squareCenter(linger.second))
+            lingeringArrows.forEach { arrow ->
+                drawArrow(squareCenter(arrow.from), squareCenter(arrow.to), arrow.color)
             }
 
             val startSq = dragStartSquare
@@ -619,7 +632,8 @@ private fun GameBoardGrid(
             if (startSq != null && pointer != null) {
                 val targetSq = offsetToSquare(pointer)
                 val endCenter = if (targetSq != null && targetSq != startSq) squareCenter(targetSq) else pointer
-                drawArrow(squareCenter(startSq), endCenter)
+                val previewColor = ArrowPalette[arrowColorIndex % ArrowPalette.size]
+                drawArrow(squareCenter(startSq), endCenter, previewColor)
             }
         }
     }
