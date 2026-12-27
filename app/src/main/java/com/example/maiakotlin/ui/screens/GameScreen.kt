@@ -1,20 +1,22 @@
 package com.example.maiakotlin.ui.screens
 
 import android.graphics.BitmapFactory
-import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -33,10 +35,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -50,7 +55,10 @@ import com.example.maiakotlin.UserPrefs
 import com.example.maiakotlin.chess.*
 import com.example.maiakotlin.ui.theme.*
 import java.io.File
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 
 @Composable
@@ -82,10 +90,17 @@ fun GameScreen(
             null
         }
     }
+
+    // Smooth opening HUD entrance (avoids a hard pop-in after the shared board transition).
     val hudAlpha = remember { Animatable(0f) }
+    val hudOffsetY = remember { Animatable(10f) }
     LaunchedEffect(Unit) {
-        delay(100)
-        hudAlpha.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
+        delay(60)
+        hudAlpha.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+    }
+    LaunchedEffect(Unit) {
+        delay(60)
+        hudOffsetY.animateTo(0f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
     }
 
     val username = UserPrefs.username
@@ -136,7 +151,10 @@ fun GameScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
-                .graphicsLayer { alpha = hudAlpha.value },
+                .graphicsLayer {
+                    alpha = hudAlpha.value
+                    translationY = -hudOffsetY.value
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -188,7 +206,7 @@ fun GameScreen(
                             rememberSharedContentState(key = "main-chess-board"),
                             animatedVisibilityScope,
                             boundsTransform = { _, _ ->
-                                tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                                tween(durationMillis = 360, easing = FastOutSlowInEasing)
                             }
                         )
                     }
@@ -237,7 +255,10 @@ fun GameScreen(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 28.dp, vertical = 14.dp)
-                .graphicsLayer { alpha = hudAlpha.value },
+                .graphicsLayer {
+                    alpha = hudAlpha.value
+                    translationY = hudOffsetY.value
+                },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -316,6 +337,13 @@ private fun GameBoardGrid(
     val customBitmaps = remember(pieceSetName, pieceRevision) {
         BoardThemePrefs.loadAllCustomPieceBitmaps(context, sizePx = 128)
     }
+
+    // Subtle opening/mount scale-in so pieces don't snap harshly on entry.
+    val boardEntrance = remember { Animatable(0.97f) }
+    LaunchedEffect(Unit) {
+        boardEntrance.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
+    }
+
     val moveProgress = remember(animationKey, lastMove) {
         Animatable(if (lastMove != null && animationKey > 0) 0f else 1f)
     }
@@ -330,6 +358,11 @@ private fun GameBoardGrid(
             moveProgress.snapTo(1f)
         }
     }
+
+    // Drag-arrow state: tracks drag start square and live pointer position.
+    var dragStartSquare by remember { mutableStateOf<Square?>(null) }
+    var dragPointerOffset by remember { mutableStateOf<Offset?>(null) }
+
     val legalTargets = remember(selectedSquare, board, viewedPly) {
         if (selectedSquare == null) emptySet()
         else ChessRules.generateLegalMovesFrom(board, selectedSquare)
@@ -338,13 +371,64 @@ private fun GameBoardGrid(
             .toSet()
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val cellSizePx = with(density) { (maxWidth / 8).toPx() }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = boardEntrance.value
+                scaleY = boardEntrance.value
+            }
+    ) {
+        val boardSizePx = with(density) { maxWidth.toPx() }
+        val cellSizePx = boardSizePx / 8f
+
+        fun offsetToSquare(offset: Offset): Square? {
+            if (boardSizePx <= 0f) return null
+            val col = (offset.x / cellSizePx).toInt().coerceIn(0, 7)
+            val row = (offset.y / cellSizePx).toInt().coerceIn(0, 7)
+            val file = if (flipped) 7 - col else col
+            val rank = if (flipped) row else 7 - row
+            return Square(file, rank)
+        }
+
+        fun squareCenter(sq: Square): Offset {
+            val col = if (flipped) 7 - sq.file else sq.file
+            val row = if (flipped) sq.rank else 7 - sq.rank
+            return Offset((col + 0.5f) * cellSizePx, (row + 0.5f) * cellSizePx)
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    clip = true
+                .graphicsLayer { clip = true }
+                .pointerInput(board, flipped, viewedPly) {
+                    detectDragGestures(
+                        onDragStart = { startOffset ->
+                            val sq = offsetToSquare(startOffset)
+                            dragStartSquare = sq
+                            dragPointerOffset = startOffset
+                            if (sq != null) {
+                                onSquareTap(sq)
+                            }
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            dragPointerOffset = change.position
+                        },
+                        onDragCancel = {
+                            dragStartSquare = null
+                            dragPointerOffset = null
+                        },
+                        onDragEnd = {
+                            val startSq = dragStartSquare
+                            val endSq = dragPointerOffset?.let(::offsetToSquare)
+                            dragStartSquare = null
+                            dragPointerOffset = null
+                            if (startSq != null && endSq != null && startSq != endSq) {
+                                onSquareTap(endSq)
+                            }
+                        }
+                    )
                 }
         ) {
             for (row in 0..7) {
@@ -454,9 +538,54 @@ private fun GameBoardGrid(
                     }
                 }
             }
+
+            // Live drag move arrow overlay.
+            val startSq = dragStartSquare
+            val pointer = dragPointerOffset
+            if (startSq != null && pointer != null) {
+                val startCenter = squareCenter(startSq)
+                val targetSq = offsetToSquare(pointer)
+                val endCenter = if (targetSq != null && targetSq != startSq) squareCenter(targetSq) else pointer
+                val dx = endCenter.x - startCenter.x
+                val dy = endCenter.y - startCenter.y
+                if (dx * dx + dy * dy > (cellSizePx * 0.25f) * (cellSizePx * 0.25f)) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(20f)
+                    ) {
+                        val arrowColor = ActiveAmber.copy(alpha = 0.88f)
+                        val strokeWidth = cellSizePx * 0.16f
+                        drawLine(
+                            color = arrowColor,
+                            start = startCenter,
+                            end = endCenter,
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round
+                        )
+                        val angle = atan2(dy, dx)
+                        val headLen = cellSizePx * 0.42f
+                        val headAngle = Math.toRadians(30.0).toFloat()
+                        val p1 = Offset(
+                            endCenter.x - headLen * cos(angle - headAngle),
+                            endCenter.y - headLen * sin(angle - headAngle)
+                        )
+                        val p2 = Offset(
+                            endCenter.x - headLen * cos(angle + headAngle),
+                            endCenter.y - headLen * sin(angle + headAngle)
+                        )
+                        val headPath = Path().apply {
+                            moveTo(endCenter.x, endCenter.y)
+                            lineTo(p1.x, p1.y)
+                            lineTo(p2.x, p2.y)
+                            close()
+                        }
+                        drawPath(headPath, color = arrowColor)
+                    }
+                }
+            }
         }
     }
-
 }
 
 private fun lastMoveAt(board: BoardState, viewedPly: Int, boardPly: Int): Pair<Square, Square>? {
@@ -687,7 +816,6 @@ private fun GameOverOverlay(
         GameResult.Draw -> null
     }
 
-    // Losing side is White when: player is White and lost, OR player is Black and won (Maia is White and lost)
     val losingSideIsWhite = if (isDraw) false else (state.playerIsWhite != (playerWon == true))
     val losingKingChar = if (losingSideIsWhite) "♔" else "♚"
     val losingKingColor = if (losingSideIsWhite) Color(0xFFFFFDF9) else Color(0xFF14110E)
@@ -785,20 +913,12 @@ private fun GameOverOverlay(
                                 fontSize = 22.sp,
                                 color = if (eloChanged) TextMuted else TextPrimary
                             )
-                            if (eloChanged) {
-                                Text(
-                                    text = " → $updatedElo",
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ActiveAmber
-                                )
-                            } else {
-                                Text(
-                                    text = " → $updatedElo",
-                                    fontSize = 22.sp,
-                                    color = TextPrimary
-                                )
-                            }
+                            Text(
+                                text = " → $updatedElo",
+                                fontSize = 22.sp,
+                                fontWeight = if (eloChanged) FontWeight.Bold else FontWeight.Normal,
+                                color = if (eloChanged) ActiveAmber else TextPrimary
+                            )
                         }
                     }
                 }
