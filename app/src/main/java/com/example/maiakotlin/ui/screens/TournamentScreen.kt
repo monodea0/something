@@ -17,8 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppViewModel
@@ -27,10 +27,10 @@ import com.example.maiakotlin.TournamentController
 import com.example.maiakotlin.TournamentPairing
 import com.example.maiakotlin.chess.BoardState
 import com.example.maiakotlin.chess.ChessPiece
-import com.example.maiakotlin.chess.ChessRules
 import com.example.maiakotlin.chess.PieceRole
 import com.example.maiakotlin.chess.Square
 import com.example.maiakotlin.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val LightSquare = Color(0xFFEBEBD0)
@@ -47,22 +47,20 @@ fun TournamentScreen(
     var selectedBracket by remember { mutableStateOf(TournamentBracket.ClubCircuit) }
     var showModeDialog by remember { mutableStateOf(vm == null || vm.uiState.tournamentMode == null) }
     var showForfeitDialog by remember { mutableStateOf(false) }
-    var showRedrawConfirm by remember { mutableStateOf(false) }
+    var autoLiveSim by remember { mutableStateOf(false) }
 
     var pairings by remember(humanElo, selectedBracket) {
         mutableStateOf(
             TournamentController.createRoundRobin(
                 humanName = "You",
                 humanElo = humanElo,
+                bracket = selectedBracket,
                 maiaElos = selectedBracket.maiaElos
             )
         )
     }
 
-    // Read tournament state from ViewModel (null-safe)
     val tournamentMode = vm?.uiState?.tournamentMode
-    val tournamentBracket = vm?.uiState?.tournamentBracket
-    val tournamentElo = vm?.uiState?.tournamentElo ?: humanElo
     val tournamentStartTime = vm?.uiState?.tournamentStartTime
     val tournamentTakebacksUsed = vm?.uiState?.tournamentTakebacksUsed ?: 0
     val tournamentHikaruSpawned = vm?.uiState?.tournamentHikaruSpawned ?: false
@@ -70,7 +68,6 @@ fun TournamentScreen(
     val isRated = tournamentMode == "rated"
     val isUnrated = tournamentMode == "unrated"
 
-    // Use VM pairings when available, otherwise fall back to local state
     val effectivePairings = vm?.uiState?.tournamentPairings ?: pairings
 
     val standings = remember(effectivePairings) {
@@ -81,12 +78,35 @@ fun TournamentScreen(
         effectivePairings.groupBy { it.round }.toSortedMap()
     }
 
-    val daysRemaining = if (isRated) {
-        val start = tournamentStartTime ?: 0L
-        val threeDaysMs = 3L * 24 * 60 * 60 * 1000
-        val remaining = threeDaysMs - (System.currentTimeMillis() - start)
-        (remaining / (24 * 60 * 60 * 1000)).coerceAtLeast(0).toInt()
-    } else 0
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(isRated, tournamentPaused) {
+        if (isRated && !tournamentPaused) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(60_000L)
+            }
+        }
+    }
+
+    val remainingMs = remember(tournamentStartTime, nowMs) {
+        TournamentController.remainingMillis(tournamentStartTime, nowMs)
+    }
+    val countdownLabel = remember(remainingMs) {
+        TournamentController.formatRemainingDuration(remainingMs)
+    }
+    val isExpired = isRated && remainingMs <= 0L
+
+    // Auto-step live Maia vs Maia spectator board when enabled
+    val spectatorState = vm?.uiState?.spectatorMode == true
+    val spectatorResult = vm?.uiState?.spectatorResult
+    LaunchedEffect(autoLiveSim, spectatorState, spectatorResult) {
+        if (vm != null && autoLiveSim && spectatorState && spectatorResult == null) {
+            while (vm.uiState.spectatorMode && vm.uiState.spectatorResult == null && autoLiveSim) {
+                delay(550L)
+                vm.advanceSpectatorMove()
+            }
+        }
+    }
 
     val bracketUnlocked = vm?.isBracketUnlocked(selectedBracket) ?: true
 
@@ -96,7 +116,6 @@ fun TournamentScreen(
             .background(ObsidianBg)
             .statusBarsPadding()
     ) {
-        // Mode selection dialog (shows before tournament starts)
         if (showModeDialog && vm != null) {
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -132,6 +151,7 @@ fun TournamentScreen(
                                 vm.startTournament("rated", selectedBracket, humanElo)
                                 showModeDialog = false
                             },
+                            modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg, contentColor = TextPrimary)
                         ) {
                             Text("Rated", color = TextPrimary, fontWeight = FontWeight.SemiBold)
@@ -141,6 +161,7 @@ fun TournamentScreen(
                                 vm.startTournament("unrated", selectedBracket, humanElo)
                                 showModeDialog = false
                             },
+                            modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = PillSurface, contentColor = TextPrimary)
                         ) {
                             Text("Unrated", color = TextPrimary, fontWeight = FontWeight.SemiBold)
@@ -164,7 +185,8 @@ fun TournamentScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -176,175 +198,149 @@ fun TournamentScreen(
                     Column {
                         Text(
                             text = selectedBracket.title,
-                            fontSize = 22.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TextPrimary
+                            color = TextPrimary,
+                            maxLines = 1
                         )
                         Text(
                             text = selectedBracket.subtitle,
                             fontSize = 12.sp,
-                            color = TextMuted
+                            color = TextMuted,
+                            maxLines = 1
                         )
                     }
                 }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (vm != null && tournamentMode != null) {
-                        // Mode chip
                         Text(
                             text = if (isRated) "RATED" else "UNRATED",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isRated) ActiveAmber else Color(0xFF81C784),
                             modifier = Modifier
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .background(if (isRated) ActiveAmberBg.copy(alpha = 0.2f) else Color(0xFF81C784).copy(alpha = 0.2f))
                                 .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isRated) ActiveAmberBg.copy(alpha = 0.2f)
+                                    else Color(0xFF81C784).copy(alpha = 0.2f)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         )
-                        // Deadline timer (rated only)
                         if (isRated) {
                             Text(
-                                text = "$daysRemaining days left",
+                                text = countdownLabel,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (daysRemaining <= 1) Color(0xFFE57373) else TextMuted
+                                color = if (remainingMs <= 24L * 60L * 60L * 1000L) Color(0xFFE57373) else TextMuted
                             )
                         }
-                        // Takebacks (unrated only)
                         if (isUnrated) {
                             Text(
-                                text = "Takebacks: $tournamentTakebacksUsed (unlimited)",
+                                text = "Takebacks: $tournamentTakebacksUsed",
                                 fontSize = 12.sp,
                                 color = TextMuted
                             )
                         }
                     }
+
                     if (vm != null) {
                         Button(
                             onClick = {
-                                vm!!.startSpectatorMatch(1500, selectedBracket.maiaElos.last())
+                                val whiteElo = selectedBracket.maiaElos.firstOrNull() ?: 1500
+                                val blackElo = selectedBracket.maiaElos.lastOrNull() ?: 1700
+                                vm.startSpectatorMatch(whiteElo, blackElo)
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg)
+                            colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg, contentColor = TextPrimary)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Play / Watch",
+                                contentDescription = "Watch Maia vs Maia",
                                 tint = ActiveAmber
                             )
-                            Text("Play / Watch")
+                            Text("Watch")
                         }
-                    }
-                    // Sim AI / Redraw button
-                    Button(
-                        onClick = {
-                            if (vm != null && isRated) {
-                                val unplayed = vm.uiState.tournamentPairings.filter { it.result == null }
-                                if (unplayed.isNotEmpty()) {
-                                    showForfeitDialog = true
-                                } else {
-                                    vm.redrawTournament(forfeit = false)
-                                }
-                            } else if (vm != null) {
-                                vm.redrawTournament(forfeit = false)
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = PillSurface)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Redraw",
-                            tint = ActiveAmber
-                        )
-                        Text("Redraw")
-                    }
-                    // Reset button
-                    IconButton(
-                        onClick = {
-                            if (vm != null && isRated) {
-                                val unplayed = vm.uiState.tournamentPairings.filter { it.result == null }
-                                if (unplayed.isNotEmpty()) {
-                                    showForfeitDialog = true
-                                } else {
-                                    vm.redrawTournament(forfeit = false)
-                                }
-                            } else if (vm != null) {
-                                vm.redrawTournament(forfeit = false)
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Reset tournament",
-                            tint = ActiveAmber
-                        )
-                    }
-                    // Pause / Resume (rated only)
-                    if (vm != null && isRated) {
+
                         Button(
                             onClick = {
-                                if (tournamentPaused) vm.resumeTournament() else vm.pauseTournament()
+                                val simulated = TournamentController.simulateAiMatches(effectivePairings)
+                                pairings = simulated
+                                simulated.filter { it.result != null }.forEach { p ->
+                                    if (!(p.white.isHuman || p.black.isHuman)) {
+                                        vm.setTournamentResult(p.id, p.result!!)
+                                    }
+                                }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = PillSurface, contentColor = TextPrimary)
                         ) {
-                            Text(if (tournamentPaused) "Resume" else "Pause")
+                            Text("Sim AI", fontSize = 12.sp)
+                        }
+
+                        IconButton(
+                            onClick = {
+                                val unplayed = vm.uiState.tournamentPairings.filter { it.result == null }
+                                if (isRated && unplayed.isNotEmpty()) {
+                                    showForfeitDialog = true
+                                } else {
+                                    vm.redrawTournament(forfeit = false)
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Redraw tournament",
+                                tint = ActiveAmber
+                            )
+                        }
+
+                        if (isRated) {
+                            Button(
+                                onClick = {
+                                    if (tournamentPaused) vm.resumeTournament() else vm.pauseTournament()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = PillSurface, contentColor = TextPrimary)
+                            ) {
+                                Text(if (tournamentPaused) "Resume" else "Pause")
+                            }
                         }
                     }
                 }
             }
 
-            // Tier lock indicator
             if (vm != null && !bracketUnlocked) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    Text(
-                        text = "Locked: Tournament Elo ${selectedBracket.maiaElos.minOrNull() ?: 1700}+ required for ${selectedBracket.title}",
-                        fontSize = 12.sp,
-                        color = Color(0xFFE57373),
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                }
+                Text(
+                    text = "Locked: Tournament Elo ${selectedBracket.maiaElos.minOrNull() ?: 1700}+ required for ${selectedBracket.title}",
+                    fontSize = 12.sp,
+                    color = Color(0xFFE57373),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
             }
 
-            // Hikaru warning
             if (vm != null && tournamentHikaruSpawned) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = "\u26A0 Hikaru (2600 Elo) has entered this tournament!",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ActiveAmber,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                }
+                Text(
+                    text = "Hikaru (2600 Elo) has entered this tournament!",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ActiveAmber,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
             }
 
-            // Expired warning (rated)
-            if (vm != null && isRated && daysRemaining <= 0) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = "Tournament expired! Forfeit to start a new one.",
-                        fontSize = 12.sp,
-                        color = Color(0xFFE57373),
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                }
+            if (isExpired) {
+                Text(
+                    text = "Tournament expired! Forfeit to start a new one.",
+                    fontSize = 12.sp,
+                    color = Color(0xFFE57373),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
             }
 
             BracketTabs(
                 selectedBracket = selectedBracket,
+                humanElo = humanElo,
                 onBracketSelected = { selectedBracket = it }
             )
 
@@ -416,18 +412,21 @@ fun TournamentScreen(
                     }
                 }
 
-                if (vm != null && vm!!.uiState.spectatorMode) {
+                if (vm != null && vm.uiState.spectatorMode) {
                     item {
                         Spacer(modifier = Modifier.height(12.dp))
-                    }
-                    item {
                         SpectatorBoard(
-                            board = vm!!.uiState.spectatorBoard,
-                            whiteElo = vm!!.uiState.spectatorWhiteElo,
-                            blackElo = vm!!.uiState.spectatorBlackElo,
-                            result = vm!!.uiState.spectatorResult,
-                            onNextMove = { vm!!.advanceSpectatorMove() },
-                            onStop = { vm!!.stopSpectatorMatch() }
+                            board = vm.uiState.spectatorBoard,
+                            whiteElo = vm.uiState.spectatorWhiteElo,
+                            blackElo = vm.uiState.spectatorBlackElo,
+                            result = vm.uiState.spectatorResult,
+                            autoLive = autoLiveSim,
+                            onToggleAutoLive = { autoLiveSim = !autoLiveSim },
+                            onNextMove = { vm.advanceSpectatorMove() },
+                            onStop = {
+                                autoLiveSim = false
+                                vm.stopSpectatorMatch()
+                            }
                         )
                     }
                 }
@@ -443,7 +442,7 @@ fun TournamentScreen(
                             letterSpacing = 1.6.sp
                         )
                     }
-                    itemsIndexed(roundPairings) { _, pairing ->
+                    itemsIndexed(roundPairings, key = { _, p -> p.id }) { _, pairing ->
                         PairingCard(
                             pairing = pairing,
                             onSetResult = { result ->
@@ -451,14 +450,7 @@ fun TournamentScreen(
                                     vm.setTournamentResult(pairing.id, result)
                                 } else {
                                     pairings = pairings.map { p ->
-                                        if (p.round == pairing.round &&
-                                            p.white.id == pairing.white.id &&
-                                            p.black.id == pairing.black.id
-                                        ) {
-                                            p.copy(result = result)
-                                        } else {
-                                            p
-                                        }
+                                        if (p.id == pairing.id) p.copy(result = result) else p
                                     }
                                 }
                             }
@@ -468,7 +460,6 @@ fun TournamentScreen(
             }
         }
 
-        // Forfeit confirmation dialog
         if (showForfeitDialog && vm != null) {
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -503,12 +494,17 @@ fun TournamentScreen(
                                 vm.forfeitTournament()
                                 showForfeitDialog = false
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE57373).copy(alpha = 0.2f), contentColor = Color(0xFFE57373))
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFE57373).copy(alpha = 0.2f),
+                                contentColor = Color(0xFFE57373)
+                            )
                         ) {
-                            Text("Forfeit", color = Color(0xFFE57373), fontWeight = FontWeight.SemiBold)
+                            Text("Forfeit", fontWeight = FontWeight.SemiBold)
                         }
                         Button(
                             onClick = { showForfeitDialog = false },
+                            modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = PillSurface)
                         ) {
                             Text("Cancel", color = TextPrimary, fontWeight = FontWeight.SemiBold)
@@ -552,7 +548,7 @@ private fun PairingCard(
                     fontWeight = FontWeight.Bold,
                     color = ActiveAmber
                 )
-            } else if (pairing.white.name == "Hikaru" || pairing.black.name == "Hikaru") {
+            } else if (pairing.white.id == "hikaru" || pairing.black.id == "hikaru") {
                 Text(
                     text = "Hikaru!",
                     fontSize = 12.sp,
@@ -593,9 +589,10 @@ private fun PairingCard(
 @Composable
 private fun BracketTabs(
     selectedBracket: TournamentBracket,
+    humanElo: Int,
     onBracketSelected: (TournamentBracket) -> Unit
 ) {
-    val brackets = TournamentBracket.values()
+    val brackets = TournamentBracket.entries
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -604,9 +601,11 @@ private fun BracketTabs(
     ) {
         brackets.forEach { bracket ->
             val selected = selectedBracket == bracket
-            val unlocked = bracket.isUnlocked(1500) // Default check; actual check done via VM
+            val unlocked = bracket.isUnlocked(humanElo)
             Button(
                 onClick = { onBracketSelected(bracket) },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (selected) ActiveAmber else PillSurface,
                     contentColor = if (selected) TextPrimary else TextMuted,
@@ -615,18 +614,16 @@ private fun BracketTabs(
                 ),
                 enabled = selected || unlocked
             ) {
-                Column(
-                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
-                ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = bracket.title,
-                        fontSize = 13.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (selected) TextPrimary else TextMuted,
                         maxLines = 1
                     )
                     Text(
-                        text = bracket.subtitle,
+                        text = bracket.subtitle.substringBefore(" •"),
                         fontSize = 9.sp,
                         color = if (selected) ActiveAmber else TextMuted,
                         maxLines = 1
@@ -643,16 +640,18 @@ private fun SpectatorBoard(
     whiteElo: Int,
     blackElo: Int,
     result: String?,
+    autoLive: Boolean,
+    onToggleAutoLive: () -> Unit,
     onNextMove: () -> Unit,
     onStop: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(PillSurface)
-            .border(1.dp, PillBorder, RoundedCornerShape(14.dp)),
+            .border(1.dp, PillBorder, RoundedCornerShape(14.dp))
+            .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -685,11 +684,10 @@ private fun SpectatorBoard(
 
         Column(
             modifier = Modifier
-                .width(320.dp)
-                .height(320.dp)
+                .align(Alignment.CenterHorizontally)
+                .clip(RoundedCornerShape(8.dp))
                 .background(ObsidianBg)
-                .clip(RoundedCornerShape(8.dp)),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(4.dp)
         ) {
             (0 until 8).reversed().forEach { rank ->
                 Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -698,7 +696,7 @@ private fun SpectatorBoard(
                         val piece = board.pieceAt(square)
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(
                                     if ((file + rank) % 2 == 0) LightSquare else DarkSquare
@@ -708,7 +706,7 @@ private fun SpectatorBoard(
                             if (piece != null) {
                                 Text(
                                     text = pieceChar(piece),
-                                    fontSize = 24.sp,
+                                    fontSize = 22.sp,
                                     color = if (piece.isWhite) WhitePieceText else BlackPieceText
                                 )
                             }
@@ -720,31 +718,35 @@ private fun SpectatorBoard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
             if (result != null) {
                 Button(
                     onClick = onStop,
                     colors = ButtonDefaults.buttonColors(containerColor = PillSurface, contentColor = TextPrimary)
                 ) {
-                    Text("Stop Watching", color = TextPrimary)
+                    Text("Stop Watching")
                 }
             } else {
+                Button(
+                    onClick = onToggleAutoLive,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (autoLive) ActiveAmber else PillSurface,
+                        contentColor = TextPrimary
+                    )
+                ) {
+                    Text(if (autoLive) "Pause Live" else "Live Sim")
+                }
                 Button(
                     onClick = onNextMove,
                     colors = ButtonDefaults.buttonColors(containerColor = ActiveAmberBg, contentColor = TextPrimary)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Next move",
-                            tint = ActiveAmber
-                        )
-                        Text("Next Move", color = TextPrimary)
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Next move",
+                        tint = ActiveAmber
+                    )
+                    Text("Next Move")
                 }
             }
         }
