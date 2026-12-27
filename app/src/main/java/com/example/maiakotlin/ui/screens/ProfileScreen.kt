@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.maiakotlin.AppUiState
@@ -288,7 +289,7 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                listOf(RatingPool.Bullet, RatingPool.Blitz, RatingPool.Rapid, RatingPool.Unlimited).forEach { pool ->
+                listOf(RatingPool.Bullet, RatingPool.Blitz, RatingPool.Rapid).forEach { pool ->
                     val selected = selectedPool == pool && !showAllGames
                     val poolElo = when (pool) {
                         RatingPool.Bullet -> state.bulletRating.roundToInt()
@@ -357,14 +358,14 @@ fun ProfileScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatChip(label = "WINS", value = "$wins", accent = Color(0xFF81C784), modifier = Modifier.weight(1f))
                 StatChip(label = "DRAWS", value = "$draws", accent = TextPrimary, modifier = Modifier.weight(1f))
                 StatChip(label = "LOSSES", value = "$losses", accent = Color(0xFFE57373), modifier = Modifier.weight(1f))
                 StatChip(label = "GAMES", value = "${poolGames.size}", accent = ActiveAmber, modifier = Modifier.weight(1f))
                 StatChip(label = "MEDIAN", value = medianElo, accent = ActiveAmber, modifier = Modifier.weight(1f))
-                StatChip(label = "TOURNAMENT", value = "${state.tournamentElo}", accent = ActiveAmber, modifier = Modifier.weight(1f))
+                StatChip(label = "TOURNEY", value = "${state.tournamentElo}", accent = ActiveAmber, modifier = Modifier.weight(1f))
             }
         }
 
@@ -515,7 +516,7 @@ private fun StatChip(
             .clip(RoundedCornerShape(16.dp))
             .background(PillSurface)
             .border(1.dp, PillBorder, RoundedCornerShape(16.dp))
-            .padding(vertical = 12.dp),
+            .padding(vertical = 12.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -523,14 +524,19 @@ private fun StatChip(
             text = value,
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
-            color = accent
+            color = accent,
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = label,
-            fontSize = 9.sp,
+            fontSize = 8.sp,
             fontWeight = FontWeight.SemiBold,
             color = TextMuted,
-            letterSpacing = 1.sp
+            letterSpacing = 0.6.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
