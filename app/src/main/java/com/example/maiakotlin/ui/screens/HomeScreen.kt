@@ -1,10 +1,14 @@
 package com.example.maiakotlin.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -100,6 +104,9 @@ fun HomeScreen(
         state.ladderEnabled -> PlayMode.Rated
         else -> PlayMode.Unrated
     }
+    val isTournament = activeMode == PlayMode.Tournament
+
+    var tournamentRated by remember { mutableStateOf(true) }
     var showFenImporter by remember { mutableStateOf(false) }
     var fenText by remember { mutableStateOf("") }
     var fenError by remember { mutableStateOf<String?>(null) }
@@ -176,7 +183,7 @@ fun HomeScreen(
                     text = when (activeMode) {
                         PlayMode.Rated -> "Glicko-2 • ${state.playerRating.roundToInt()}"
                         PlayMode.Unrated -> "Custom • ${state.targetElo}"
-                        PlayMode.Tournament -> "${localBracket.title} • ${localBracket.subtitle}"
+                        PlayMode.Tournament -> "${localBracket.title} • ${if (tournamentRated) "Rated" else "Unrated"}"
                     },
                     fontSize = 13.sp,
                     color = TextMuted
@@ -202,7 +209,11 @@ fun HomeScreen(
                                 when (mode) {
                                     PlayMode.Rated -> onLadderToggled(true)
                                     PlayMode.Unrated -> onLadderToggled(false)
-                                    PlayMode.Tournament -> onLadderToggled(false)
+                                    PlayMode.Tournament -> {
+                                        onLadderToggled(false)
+                                        onSideChanged(PlayerSide.Random)
+                                        onTimePresetChanged(TimePreset.Unlimited)
+                                    }
                                 }
                                 onPlayModeChanged(mode)
                             }
@@ -259,106 +270,162 @@ fun HomeScreen(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PlayerSide.entries.forEach { side ->
-                val selected = state.sideChoice == side
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (selected) ActiveAmberBg else PillSurface)
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) ActiveAmber else Color.Transparent,
-                            shape = RoundedCornerShape(16.dp)
-                        )
-                        .clickable { onSideChanged(side) },
-                    contentAlignment = Alignment.Center
+        // Outside tournament mode: keep White/Black/Random intact.
+        // Inside tournament mode: swap in Rated / Unrated selector.
+        AnimatedContent(
+            targetState = isTournament,
+            label = "tournament-mode-selector"
+        ) { inTournament ->
+            if (!inTournament) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    PlayerSide.entries.forEach { side ->
+                        val selected = state.sideChoice == side
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (side) {
-                                        PlayerSide.White -> Color(0xFFF3EFEA)
-                                        PlayerSide.Black -> Color(0xFF151310)
-                                        PlayerSide.Random -> ActiveAmber
-                                    }
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (selected) ActiveAmberBg else PillSurface)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) ActiveAmber else Color.Transparent,
+                                    shape = RoundedCornerShape(16.dp)
                                 )
-                                .border(1.dp, TextMuted.copy(alpha = 0.4f), CircleShape)
-                        )
-                        Text(
-                            text = side.name,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) ActiveAmber else TextPrimary
-                        )
+                                .clickable { onSideChanged(side) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when (side) {
+                                                PlayerSide.White -> Color(0xFFF3EFEA)
+                                                PlayerSide.Black -> Color(0xFF151310)
+                                                PlayerSide.Random -> ActiveAmber
+                                            }
+                                        )
+                                        .border(1.dp, TextMuted.copy(alpha = 0.4f), CircleShape)
+                                )
+                                Text(
+                                    text = side.name,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) ActiveAmber else TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(true to "Rated", false to "Unrated").forEach { (ratedOpt, label) ->
+                        val selected = tournamentRated == ratedOpt
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (selected) ActiveAmberBg else PillSurface)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) ActiveAmber else PillBorder,
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable {
+                                    tournamentRated = ratedOpt
+                                    onLadderToggled(ratedOpt)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) ActiveAmber else TextPrimary
+                            )
+                        }
                     }
                 }
             }
         }
 
+        // Mini-board smoothly expands to take over the time-control column in tournament mode.
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ),
+            horizontalArrangement = Arrangement.spacedBy(if (isTournament) 0.dp else 14.dp),
             verticalAlignment = Alignment.Top
         ) {
-            Column(
-                modifier = Modifier.width(104.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            AnimatedVisibility(
+                visible = !isTournament,
+                enter = expandVertically(tween(240)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(240)) + fadeOut(tween(160))
             ) {
-                Text(
-                    text = "TIME",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextMuted,
-                    letterSpacing = 1.5.sp,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-                quickPresets.forEach { preset ->
-                    val selected = state.timePreset == preset
-                    val label = if (preset == TimePreset.Unlimited) "∞" else preset.label.replace(" ", "")
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                brush = if (selected) {
-                                    Brush.verticalGradient(
-                                        listOf(ActiveAmber.copy(alpha = 0.25f), ActiveAmberBg)
-                                    )
-                                } else {
-                                    glassBrush
-                                }
+                Column(
+                    modifier = Modifier.width(104.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "TIME",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextMuted,
+                        letterSpacing = 1.5.sp,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                    quickPresets.forEach { preset ->
+                        val selected = state.timePreset == preset
+                        val label = if (preset == TimePreset.Unlimited) "∞" else preset.label.replace(" ", "")
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    brush = if (selected) {
+                                        Brush.verticalGradient(
+                                            listOf(ActiveAmber.copy(alpha = 0.25f), ActiveAmberBg)
+                                        )
+                                    } else {
+                                        glassBrush
+                                    }
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    brush = if (selected) {
+                                        Brush.verticalGradient(listOf(ActiveAmber, ActiveAmber.copy(alpha = 0.5f)))
+                                    } else {
+                                        glassBorderBrush
+                                    },
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable { onTimePresetChanged(preset) }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) ActiveAmber else TextPrimary
                             )
-                            .border(
-                                width = 1.dp,
-                                brush = if (selected) {
-                                    Brush.verticalGradient(listOf(ActiveAmber, ActiveAmber.copy(alpha = 0.5f)))
-                                } else {
-                                    glassBorderBrush
-                                },
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                            .clickable { onTimePresetChanged(preset) }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 14.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) ActiveAmber else TextPrimary
-                        )
+                        }
                     }
                 }
             }
@@ -376,6 +443,7 @@ fun HomeScreen(
                         text = when {
                             previewedGame != null -> "GAME PREVIEW"
                             state.setupFen != null -> "CUSTOM POSITION"
+                            isTournament -> "TOURNAMENT BOARD"
                             else -> "NEW GAME"
                         },
                         fontSize = 10.sp,
@@ -397,13 +465,19 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
+                        .animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
                         .then(
                             with(sharedTransitionScope) {
                                 Modifier.sharedElement(
                                     rememberSharedContentState(key = "main-chess-board"),
                                     animatedVisibilityScope,
                                     boundsTransform = { _, _ ->
-                                        tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                                        tween(durationMillis = 360, easing = FastOutSlowInEasing)
                                     }
                                 )
                             }
@@ -418,7 +492,7 @@ fun HomeScreen(
                 ) {
                     MiniBoardPreview(
                         board = miniBoardState,
-                        flipped = state.sideChoice == PlayerSide.Black,
+                        flipped = !isTournament && state.sideChoice == PlayerSide.Black,
                         lightSquare = boardTheme.lightTileColor,
                         darkSquare = boardTheme.darkTileColor,
                         pieceSetName = boardTheme.pieceSetName,
@@ -458,7 +532,7 @@ fun HomeScreen(
             }
         }
 
-        if (activeMode == PlayMode.Tournament) {
+        if (isTournament) {
             TournamentScheduleSection(
                 bracket = localBracket,
                 pairings = localPairings,
@@ -569,7 +643,6 @@ fun HomeScreen(
                                 )
                             }
                         }
-
                     }
                 }
             }
@@ -638,7 +711,6 @@ fun HomeScreen(
             containerColor = ObsidianBg
         )
     }
-
 }
 
 @Composable
