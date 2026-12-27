@@ -67,6 +67,8 @@ fun HomeScreen(
     onTimePresetChanged: (TimePreset) -> Unit,
     onLadderToggled: (Boolean) -> Unit,
     onStartGame: () -> Unit,
+    onResumeMode: (rated: Boolean) -> Unit = { _ -> onStartGame() },
+    onWatchBotMatch: (whiteElo: Int, blackElo: Int) -> Unit = { _, _ -> },
     onOpenAnalysis: () -> Unit = {},
     onImportFen: (String) -> String? = { null },
     tournamentMode: Boolean = false,
@@ -137,11 +139,18 @@ fun HomeScreen(
         onGameSelectedForExport(previewedGameId)
     }
     val previewedGame = state.recentGames.find { it.id == previewedGameId }
-    val miniBoardState = remember(previewedGame?.fen, state.setupFen) {
+    val modeSavedGame = when (activeMode) {
+        PlayMode.Rated -> state.ratedSavedGame
+        PlayMode.Unrated -> state.unratedSavedGame
+        PlayMode.Tournament -> null
+    }
+    val miniBoardState = remember(previewedGame?.fen, state.setupFen, modeSavedGame?.fen) {
         if (previewedGame != null) {
             runCatching { BoardState.fromFen(previewedGame.fen) }.getOrElse { BoardState.initial() }
         } else if (state.setupFen != null) {
             runCatching { BoardState.fromFen(state.setupFen) }.getOrElse { BoardState.initial() }
+        } else if (modeSavedGame != null) {
+            runCatching { BoardState.parseFen(modeSavedGame.fen) }.getOrElse { BoardState.initial() }
         } else {
             BoardState.initial()
         }
@@ -270,8 +279,6 @@ fun HomeScreen(
             }
         }
 
-        // Outside tournament mode: keep White/Black/Random intact.
-        // Inside tournament mode: swap in Rated / Unrated selector.
         AnimatedContent(
             targetState = isTournament,
             label = "tournament-mode-selector"
@@ -360,7 +367,6 @@ fun HomeScreen(
             }
         }
 
-        // Mini-board smoothly expands to take over the time-control column in tournament mode.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -444,11 +450,12 @@ fun HomeScreen(
                             previewedGame != null -> "GAME PREVIEW"
                             state.setupFen != null -> "CUSTOM POSITION"
                             isTournament -> "TOURNAMENT BOARD"
+                            modeSavedGame != null -> "RESUME ${activeMode.label.uppercase()}"
                             else -> "NEW GAME"
                         },
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (previewedGame != null) ActiveAmber else TextMuted,
+                        color = if (previewedGame != null || modeSavedGame != null) ActiveAmber else TextMuted,
                         letterSpacing = 1.5.sp
                     )
                     if (previewedGame != null) {
@@ -485,10 +492,20 @@ fun HomeScreen(
                         .clip(RoundedCornerShape(16.dp))
                         .border(
                             width = 1.5.dp,
-                            color = if (previewedGame != null) ActiveAmber.copy(alpha = 0.7f) else PillBorder,
+                            color = if (previewedGame != null || modeSavedGame != null) {
+                                ActiveAmber.copy(alpha = 0.7f)
+                            } else {
+                                PillBorder
+                            },
                             shape = RoundedCornerShape(16.dp)
                         )
-                        .clickable { onStartGame() }
+                        .clickable {
+                            if (activeMode == PlayMode.Rated || activeMode == PlayMode.Unrated) {
+                                onResumeMode(activeMode == PlayMode.Rated)
+                            } else {
+                                onStartGame()
+                            }
+                        }
                 ) {
                     MiniBoardPreview(
                         board = miniBoardState,
@@ -505,6 +522,12 @@ fun HomeScreen(
                         text = "${previewedGame.title} • ${previewedGame.resultLabel}",
                         fontSize = 12.sp,
                         color = TextMuted
+                    )
+                } else if (modeSavedGame != null) {
+                    Text(
+                        text = "Saved (${modeSavedGame.elo}) • Tap board to resume",
+                        fontSize = 12.sp,
+                        color = ActiveAmber
                     )
                 }
 
@@ -533,49 +556,61 @@ fun HomeScreen(
         }
 
         if (isTournament) {
-            TournamentScheduleSection(
-                bracket = localBracket,
-                pairings = localPairings,
-                onSelectBracket = { chosen ->
-                    localBracket = chosen
-                    localPairings = TournamentController.createRoundRobin(
-                        humanName = "You",
-                        humanElo = state.playerRating.roundToInt(),
-                        bracket = chosen
-                    )
-                    onTournamentBracketChanged(chosen)
-                },
-                onSimulateAi = {
-                    localPairings = TournamentController.simulateAiMatches(
-                        pairings = localPairings,
-                        overwriteExisting = true
-                    )
-                },
-                onReset = {
-                    localPairings = TournamentController.createRoundRobin(
-                        humanName = "You",
-                        humanElo = state.playerRating.roundToInt(),
-                        bracket = localBracket,
-                        shuffleSeats = true
-                    )
-                    onResetTournament()
-                },
-                onSetResult = { pairingId, res ->
-                    localPairings = localPairings.map { p ->
-                        if (p.id == pairingId) p.copy(result = res) else p
-                    }
-                    onSetTournamentResult(pairingId, res)
-                },
-                onPlayPairing = { pairing ->
-                    val opp = if (pairing.white.isHuman) pairing.black else pairing.white
-                    onSideChanged(if (pairing.white.isHuman) PlayerSide.White else PlayerSide.Black)
-                    onEloChanged(opp.elo)
-                    onPlayTournamentPairing(pairing)
-                    onStartGame()
-                },
-                glassBrush = glassBrush,
-                glassBorderBrush = glassBorderBrush
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(glassBrush)
+                    .border(1.dp, glassBorderBrush, RoundedCornerShape(20.dp))
+                    .padding(14.dp)
+            ) {
+                TournamentScheduleSection(
+                    bracket = localBracket,
+                    pairings = localPairings,
+                    onSelectBracket = { chosen ->
+                        localBracket = chosen
+                        localPairings = TournamentController.createRoundRobin(
+                            humanName = "You",
+                            humanElo = state.playerRating.roundToInt(),
+                            bracket = chosen
+                        )
+                        onTournamentBracketChanged(chosen)
+                    },
+                    onSimulateAi = {
+                        localPairings = TournamentController.simulateAiMatches(
+                            pairings = localPairings,
+                            overwriteExisting = true
+                        )
+                    },
+                    onReset = {
+                        localPairings = TournamentController.createRoundRobin(
+                            humanName = "You",
+                            humanElo = state.playerRating.roundToInt(),
+                            bracket = localBracket,
+                            shuffleSeats = true
+                        )
+                        onResetTournament()
+                    },
+                    onSetResult = { pairingId, res ->
+                        localPairings = localPairings.map { p ->
+                            if (p.id == pairingId) p.copy(result = res) else p
+                        }
+                        onSetTournamentResult(pairingId, res)
+                    },
+                    onPlayPairing = { pairing ->
+                        val opp = if (pairing.white.isHuman) pairing.black else pairing.white
+                        onSideChanged(if (pairing.white.isHuman) PlayerSide.White else PlayerSide.Black)
+                        onEloChanged(opp.elo)
+                        onPlayTournamentPairing(pairing)
+                        onStartGame()
+                    },
+                    onWatchBotPairing = { pairing ->
+                        onWatchBotMatch(pairing.white.elo, pairing.black.elo)
+                    },
+                    glassBrush = glassBrush,
+                    glassBorderBrush = glassBorderBrush
+                )
+            }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -748,6 +783,7 @@ private fun TournamentScheduleSection(
     onReset: () -> Unit,
     onSetResult: (String, String) -> Unit,
     onPlayPairing: (TournamentPairing) -> Unit,
+    onWatchBotPairing: (TournamentPairing) -> Unit,
     glassBrush: Brush,
     glassBorderBrush: Brush
 ) {
@@ -878,6 +914,7 @@ private fun TournamentScheduleSection(
                 letterSpacing = 1.4.sp
             )
             roundPairings.forEach { pairing ->
+                val isHumanMatch = pairing.white.isHuman || pairing.black.isHuman
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -898,26 +935,31 @@ private fun TournamentScheduleSection(
                             fontWeight = FontWeight.Medium,
                             color = TextPrimary
                         )
-                        if (pairing.white.isHuman || pairing.black.isHuman) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(ActiveAmberBg)
-                                    .clickable { onPlayPairing(pairing) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Play pairing",
-                                        tint = ActiveAmber,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text("Play", fontSize = 11.sp, color = ActiveAmber, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ActiveAmberBg)
+                                .clickable {
+                                    if (isHumanMatch) onPlayPairing(pairing) else onWatchBotPairing(pairing)
                                 }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isHumanMatch) "Play pairing" else "Watch bot battle",
+                                    tint = ActiveAmber,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (isHumanMatch) "Play" else "Watch AI",
+                                    fontSize = 11.sp,
+                                    color = ActiveAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
