@@ -87,28 +87,33 @@ fun ProfileScreen(
         }
     }
 
+    val ratedPools = listOf(RatingPool.Bullet, RatingPool.Blitz, RatingPool.Rapid)
+    val effectivePool = if (selectedPool == RatingPool.Unlimited) RatingPool.Rapid else selectedPool
+
     val activeRating = when {
-        showAllGames -> state.playerRating.roundToInt()
-        else -> when (selectedPool) {
+        showAllGames -> state.rapidRating.roundToInt()
+        else -> when (effectivePool) {
             RatingPool.Bullet -> state.bulletRating.roundToInt()
             RatingPool.Blitz -> state.blitzRating.roundToInt()
-            RatingPool.Rapid -> state.rapidRating.roundToInt()
-            RatingPool.Unlimited -> state.playerRating.roundToInt()
+            RatingPool.Rapid, RatingPool.Unlimited -> state.rapidRating.roundToInt()
         }
     }
     val activeHistory = when {
-        showAllGames -> state.ratingHistory
-        else -> when (selectedPool) {
+        showAllGames -> state.rapidHistory
+        else -> when (effectivePool) {
             RatingPool.Bullet -> state.bulletHistory
             RatingPool.Blitz -> state.blitzHistory
-            RatingPool.Rapid -> state.rapidHistory
-            RatingPool.Unlimited -> state.ratingHistory
+            RatingPool.Rapid, RatingPool.Unlimited -> state.rapidHistory
         }
     }
 
     val peakRating = activeHistory.maxOfOrNull { it.rating }?.roundToInt() ?: activeRating
 
-    val poolGames = if (showAllGames) state.recentGames else state.recentGames.filter { it.pool == selectedPool }
+    val poolGames = if (showAllGames) {
+        state.recentGames.filter { it.pool != RatingPool.Unlimited }
+    } else {
+        state.recentGames.filter { it.pool == effectivePool }
+    }
     val wins = poolGames.count {
         (it.title.startsWith(username) || it.title.startsWith("You")) && it.resultLabel == "1-0" ||
             (it.title.endsWith(username) || it.title.endsWith("You")) && it.resultLabel == "0-1"
@@ -275,7 +280,7 @@ fun ProfileScreen(
                         )
                     }
                     Text(
-                        text = "${selectedPool.displayName} • $activeRating Elo",
+                        text = "${effectivePool.displayName} • $activeRating Elo",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         color = ActiveAmber
@@ -289,13 +294,12 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                listOf(RatingPool.Bullet, RatingPool.Blitz, RatingPool.Rapid).forEach { pool ->
-                    val selected = selectedPool == pool && !showAllGames
+                ratedPools.forEach { pool ->
+                    val selected = effectivePool == pool && !showAllGames
                     val poolElo = when (pool) {
                         RatingPool.Bullet -> state.bulletRating.roundToInt()
                         RatingPool.Blitz -> state.blitzRating.roundToInt()
-                        RatingPool.Rapid -> state.rapidRating.roundToInt()
-                        RatingPool.Unlimited -> state.playerRating.roundToInt()
+                        RatingPool.Rapid, RatingPool.Unlimited -> state.rapidRating.roundToInt()
                     }
                     Column(
                         modifier = Modifier
@@ -315,7 +319,10 @@ fun ProfileScreen(
                             text = pool.displayName,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (selected) ActiveAmber else TextMuted
+                            color = if (selected) ActiveAmber else TextMuted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "$poolElo",
@@ -343,7 +350,10 @@ fun ProfileScreen(
                         text = "ALL GAMES",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (showAllGames) ActiveAmber else TextMuted
+                        color = if (showAllGames) ActiveAmber else TextMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "—",
@@ -385,7 +395,7 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${selectedPool.displayName.uppercase()} RATING HISTORY",
+                        text = "${effectivePool.displayName.uppercase()} RATING HISTORY",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = TextMuted,
@@ -404,7 +414,7 @@ fun ProfileScreen(
 
         item {
             Text(
-                text = "RECENT GAMES (${state.recentGames.size})",
+                text = "RECENT GAMES (${poolGames.size})",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = TextMuted,
@@ -412,7 +422,7 @@ fun ProfileScreen(
             )
         }
 
-        val displayGames = poolGames.reversed()
+        val displayGames = poolGames
         if (displayGames.isEmpty()) {
             item {
                 Text(
