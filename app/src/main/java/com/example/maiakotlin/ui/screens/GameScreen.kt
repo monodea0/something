@@ -92,7 +92,6 @@ fun GameScreen(
         }
     }
 
-    // Smooth opening HUD entrance (avoids a hard pop-in after the shared board transition).
     val hudAlpha = remember { Animatable(0f) }
     val hudOffsetY = remember { Animatable(10f) }
     LaunchedEffect(Unit) {
@@ -117,11 +116,27 @@ fun GameScreen(
     val topIsWhite = flipped
     val bottomIsWhite = !flipped
 
-    val topName = if (topIsWhite == humanIsWhite) username else "Maia (${state.targetElo})"
-    val bottomName = if (bottomIsWhite == humanIsWhite) username else "Maia (${state.targetElo})"
+    val topName = when {
+        state.spectatorMode -> if (topIsWhite) "Maia (${state.spectatorWhiteElo})" else "Maia (${state.spectatorBlackElo})"
+        topIsWhite == humanIsWhite -> username
+        else -> "Maia (${state.targetElo})"
+    }
+    val bottomName = when {
+        state.spectatorMode -> if (bottomIsWhite) "Maia (${state.spectatorWhiteElo})" else "Maia (${state.spectatorBlackElo})"
+        bottomIsWhite == humanIsWhite -> username
+        else -> "Maia (${state.targetElo})"
+    }
 
-    val topRating = if (topIsWhite == humanIsWhite) state.playerRating.roundToInt() else state.targetElo
-    val bottomRating = if (bottomIsWhite == humanIsWhite) state.playerRating.roundToInt() else state.targetElo
+    val topRating = when {
+        state.spectatorMode -> if (topIsWhite) state.spectatorWhiteElo else state.spectatorBlackElo
+        topIsWhite == humanIsWhite -> state.playerRating.roundToInt()
+        else -> state.targetElo
+    }
+    val bottomRating = when {
+        state.spectatorMode -> if (bottomIsWhite) state.spectatorWhiteElo else state.spectatorBlackElo
+        bottomIsWhite == humanIsWhite -> state.playerRating.roundToInt()
+        else -> state.targetElo
+    }
 
     val topActive = state.board.isWhiteTurn == topIsWhite
     val bottomActive = state.board.isWhiteTurn == bottomIsWhite
@@ -131,12 +146,12 @@ fun GameScreen(
     val bottomCaptured = remember(state.board.fenHistory, state.viewedPly, bottomIsWhite) {
         computeCapturedPieces(state.board.fenHistory, state.viewedPly, bottomIsWhite)
     }
-    val topTime = if (state.timePreset.initialMillis <= 0L) {
+    val topTime = if (state.timePreset.initialMillis <= 0L || state.spectatorMode) {
         "∞"
     } else {
         ClockState.formatClockMillis(if (topIsWhite) state.whiteTimeMillis else state.blackTimeMillis)
     }
-    val bottomTime = if (state.timePreset.initialMillis <= 0L) {
+    val bottomTime = if (state.timePreset.initialMillis <= 0L || state.spectatorMode) {
         "∞"
     } else {
         ClockState.formatClockMillis(if (bottomIsWhite) state.whiteTimeMillis else state.blackTimeMillis)
@@ -164,7 +179,11 @@ fun GameScreen(
                     Icon(Icons.Rounded.Home, contentDescription = "Home", tint = TextPrimary)
                 }
                 Text(
-                    text = "Maia ${state.targetElo}",
+                    text = if (state.spectatorMode) {
+                        "Bot Battle ${state.spectatorWhiteElo} vs ${state.spectatorBlackElo}"
+                    } else {
+                        "Maia ${state.targetElo}"
+                    },
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
@@ -175,11 +194,13 @@ fun GameScreen(
                 IconButton(onClick = onFlipBoard) {
                     Icon(Icons.Rounded.SwapVert, contentDescription = "Flip board", tint = TextPrimary)
                 }
-                IconButton(onClick = onOfferDraw) {
-                    Icon(Icons.Rounded.Handshake, contentDescription = "Offer draw", tint = TextPrimary)
-                }
-                IconButton(onClick = onResign) {
-                    Icon(Icons.Rounded.Flag, contentDescription = "Resign", tint = TextPrimary)
+                if (!state.spectatorMode) {
+                    IconButton(onClick = onOfferDraw) {
+                        Icon(Icons.Rounded.Handshake, contentDescription = "Offer draw", tint = TextPrimary)
+                    }
+                    IconButton(onClick = onResign) {
+                        Icon(Icons.Rounded.Flag, contentDescription = "Resign", tint = TextPrimary)
+                    }
                 }
             }
         }
@@ -190,10 +211,10 @@ fun GameScreen(
             name = topName,
             rating = topRating,
             capturedPieces = topCaptured,
-            avatarBitmap = if (topIsWhite == humanIsWhite) avatarBitmap else null,
+            avatarBitmap = if (!state.spectatorMode && topIsWhite == humanIsWhite) avatarBitmap else null,
             timeLabel = topTime,
             isActive = topActive,
-            isUnlimited = state.timePreset.initialMillis <= 0L,
+            isUnlimited = state.timePreset.initialMillis <= 0L || state.spectatorMode,
             hudAlpha = hudAlpha.value
         )
 
@@ -235,10 +256,10 @@ fun GameScreen(
             name = bottomName,
             rating = bottomRating,
             capturedPieces = bottomCaptured,
-            avatarBitmap = if (bottomIsWhite == humanIsWhite) avatarBitmap else null,
+            avatarBitmap = if (!state.spectatorMode && bottomIsWhite == humanIsWhite) avatarBitmap else null,
             timeLabel = bottomTime,
             isActive = bottomActive,
-            isUnlimited = state.timePreset.initialMillis <= 0L,
+            isUnlimited = state.timePreset.initialMillis <= 0L || state.spectatorMode,
             hudAlpha = hudAlpha.value
         )
 
@@ -283,8 +304,12 @@ fun GameScreen(
                     tint = if (state.viewedPly < state.board.ply) TextPrimary else TextMuted
                 )
             }
-            IconButton(onClick = onTakeback) {
-                Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Takeback", tint = TextPrimary)
+            IconButton(enabled = !state.spectatorMode, onClick = onTakeback) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.Undo,
+                    contentDescription = "Takeback",
+                    tint = if (!state.spectatorMode) TextPrimary else TextMuted
+                )
             }
         }
     }
@@ -307,7 +332,7 @@ fun GameScreen(
         )
     }
 
-    if (state.gameResult != null && !state.gameActive) {
+    if (state.gameResult != null && !state.gameActive && !state.spectatorMode) {
         GameOverOverlay(
             state = state,
             onClose = onNavigateHome,
@@ -339,7 +364,6 @@ private fun GameBoardGrid(
         BoardThemePrefs.loadAllCustomPieceBitmaps(context, sizePx = 128)
     }
 
-    // Subtle opening/mount scale-in so pieces don't snap harshly on entry.
     val boardEntrance = remember { Animatable(0.97f) }
     LaunchedEffect(Unit) {
         boardEntrance.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
@@ -360,9 +384,9 @@ private fun GameBoardGrid(
         }
     }
 
-    // Drag-arrow state: tracks drag start square and live pointer position.
     var dragStartSquare by remember { mutableStateOf<Square?>(null) }
     var dragPointerOffset by remember { mutableStateOf<Offset?>(null) }
+    var lingeringArrow by remember { mutableStateOf<Pair<Square, Square>?>(null) }
 
     val legalTargets = remember(selectedSquare, board, viewedPly) {
         if (selectedSquare == null) emptySet()
@@ -426,6 +450,7 @@ private fun GameBoardGrid(
                             dragStartSquare = null
                             dragPointerOffset = null
                             if (startSq != null && endSq != null && startSq != endSq) {
+                                lingeringArrow = startSq to endSq
                                 onSquareTap(endSq)
                             }
                         }
@@ -466,7 +491,10 @@ private fun GameBoardGrid(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .background(if (isLight) lightSquare else darkSquare)
-                                .clickable { onSquareTap(sq) }
+                                .clickable {
+                                    lingeringArrow = null
+                                    onSquareTap(sq)
+                                }
                                 .zIndex(if (isLastMoveTo) 1f else 0f),
                             contentAlignment = Alignment.Center
                         ) {
@@ -539,51 +567,59 @@ private fun GameBoardGrid(
                     }
                 }
             }
+        }
 
-            // Live drag move arrow overlay.
+        // Overlay sits outside the Column so it aligns strictly with the 8x8 board bounds.
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(20f)
+        ) {
+            val arrowColor = ActiveAmber.copy(alpha = 0.88f)
+            val strokeWidth = cellSizePx * 0.16f
+            val headLen = cellSizePx * 0.42f
+            val headAngle = Math.toRadians(30.0).toFloat()
+
+            fun drawArrow(startCenter: Offset, endCenter: Offset) {
+                val dx = endCenter.x - startCenter.x
+                val dy = endCenter.y - startCenter.y
+                if (dx * dx + dy * dy <= (cellSizePx * 0.25f) * (cellSizePx * 0.25f)) return
+                drawLine(
+                    color = arrowColor,
+                    start = startCenter,
+                    end = endCenter,
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round
+                )
+                val angle = atan2(dy, dx)
+                val p1 = Offset(
+                    endCenter.x - headLen * cos(angle - headAngle),
+                    endCenter.y - headLen * sin(angle - headAngle)
+                )
+                val p2 = Offset(
+                    endCenter.x - headLen * cos(angle + headAngle),
+                    endCenter.y - headLen * sin(angle + headAngle)
+                )
+                val headPath = Path().apply {
+                    moveTo(endCenter.x, endCenter.y)
+                    lineTo(p1.x, p1.y)
+                    lineTo(p2.x, p2.y)
+                    close()
+                }
+                drawPath(headPath, color = arrowColor)
+            }
+
+            val linger = lingeringArrow
+            if (linger != null) {
+                drawArrow(squareCenter(linger.first), squareCenter(linger.second))
+            }
+
             val startSq = dragStartSquare
             val pointer = dragPointerOffset
             if (startSq != null && pointer != null) {
-                val startCenter = squareCenter(startSq)
                 val targetSq = offsetToSquare(pointer)
                 val endCenter = if (targetSq != null && targetSq != startSq) squareCenter(targetSq) else pointer
-                val dx = endCenter.x - startCenter.x
-                val dy = endCenter.y - startCenter.y
-                if (dx * dx + dy * dy > (cellSizePx * 0.25f) * (cellSizePx * 0.25f)) {
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(20f)
-                    ) {
-                        val arrowColor = ActiveAmber.copy(alpha = 0.88f)
-                        val strokeWidth = cellSizePx * 0.16f
-                        drawLine(
-                            color = arrowColor,
-                            start = startCenter,
-                            end = endCenter,
-                            strokeWidth = strokeWidth,
-                            cap = StrokeCap.Round
-                        )
-                        val angle = atan2(dy, dx)
-                        val headLen = cellSizePx * 0.42f
-                        val headAngle = Math.toRadians(30.0).toFloat()
-                        val p1 = Offset(
-                            endCenter.x - headLen * cos(angle - headAngle),
-                            endCenter.y - headLen * sin(angle - headAngle)
-                        )
-                        val p2 = Offset(
-                            endCenter.x - headLen * cos(angle + headAngle),
-                            endCenter.y - headLen * sin(angle + headAngle)
-                        )
-                        val headPath = Path().apply {
-                            moveTo(endCenter.x, endCenter.y)
-                            lineTo(p1.x, p1.y)
-                            lineTo(p2.x, p2.y)
-                            close()
-                        }
-                        drawPath(headPath, color = arrowColor)
-                    }
-                }
+                drawArrow(squareCenter(startSq), endCenter)
             }
         }
     }
