@@ -109,7 +109,17 @@ class MainActivity : ComponentActivity() {
                                         onResign = vm::resignGame,
                                         onOfferDraw = vm::offerDraw,
                                         onFlipBoard = vm::flipBoard,
-                                        onRematch = vm::startNewGame,
+                                        onRematch = {
+                                            if (vm.hasActiveUnfinishedGame()) {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "Finish or resign the current game first",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                vm.startNewGame()
+                                            }
+                                        },
                                         onTakeback = vm::takebackMove,
                                         onSelectPromotion = vm::selectPromotion,
                                         onDismissPromotion = vm::dismissPromotion,
@@ -139,8 +149,16 @@ class MainActivity : ComponentActivity() {
                                             vm.setLadderEnabled(mode == PlayMode.Rated)
                                         },
                                         onStartGame = {
-                                            vm.startNewGame()
-                                            inGame = true
+                                            if (vm.hasActiveUnfinishedGame()) {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "Finish or resign the current game first",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                vm.startNewGame()
+                                                inGame = true
+                                            }
                                         },
                                         onImportFen = vm::importFen,
                                         onOpenAnalysis = {
