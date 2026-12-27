@@ -66,14 +66,34 @@ data class TournamentStanding(
 
 object TournamentController {
 
+    const val TOURNAMENT_DURATION_MS = 3L * 24L * 60L * 60L * 1000L
+
+    fun shouldSpawnHikaru(completedTournaments: Int, cadence: Int = 3): Boolean {
+        val safeCadence = cadence.coerceAtLeast(1)
+        return completedTournaments > 0 && completedTournaments % safeCadence == 0
+    }
+
+    fun remainingMillis(startTimeMs: Long?, nowMs: Long = System.currentTimeMillis()): Long {
+        if (startTimeMs == null || startTimeMs <= 0L) return TOURNAMENT_DURATION_MS
+        return (TOURNAMENT_DURATION_MS - (nowMs - startTimeMs)).coerceAtLeast(0L)
+    }
+
+    fun formatRemainingDuration(remainingMs: Long): String {
+        val totalHours = remainingMs / (60L * 60L * 1000L)
+        val days = totalHours / 24L
+        val hours = totalHours % 24L
+        return if (days > 0L) "${days}d ${hours}h left" else "${hours}h left"
+    }
+
     fun createHikaruPairing(
         round: Int,
-        humanId: String,
-        humanName: String,
-        humanElo: Int,
+        humanId: String = "human",
+        humanName: String = "You",
+        humanElo: Int = 1500,
         hikaruColor: Boolean = true
     ): TournamentPairing {
-        val hikaru = TournamentPlayer(HikaruPlayer().id, HikaruPlayer().name, HikaruPlayer().elo, isHuman = false)
+        val hikaruSpec = HikaruPlayer()
+        val hikaru = TournamentPlayer(hikaruSpec.id, hikaruSpec.name, hikaruSpec.elo, isHuman = false)
         val human = TournamentPlayer(humanId, humanName, humanElo, isHuman = true)
         val (w, b) = if (hikaruColor) hikaru to human else human to hikaru
         return TournamentPairing(
@@ -82,6 +102,25 @@ object TournamentController {
             white = w,
             black = b
         )
+    }
+
+    fun injectHikaruPairing(
+        pairings: List<TournamentPairing>,
+        humanName: String = "You",
+        humanElo: Int = 1500,
+        hikaruColor: Boolean = Random.nextBoolean()
+    ): List<TournamentPairing> {
+        if (pairings.any { it.white.id == "hikaru" || it.black.id == "hikaru" }) {
+            return pairings
+        }
+        val finalRound = (pairings.maxOfOrNull { it.round } ?: 1) + 1
+        val hikaruMatch = createHikaruPairing(
+            round = finalRound,
+            humanName = humanName,
+            humanElo = humanElo,
+            hikaruColor = hikaruColor
+        )
+        return pairings + hikaruMatch
     }
 
     fun bracketNeedsHikaru(bracket: TournamentBracket): Boolean {
