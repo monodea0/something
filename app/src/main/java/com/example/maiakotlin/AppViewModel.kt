@@ -28,18 +28,16 @@ import com.example.maiakotlin.rating.Glicko2
 import com.example.maiakotlin.rating.RatingPoint
 import com.example.maiakotlin.rating.RatingPool
 import com.example.maiakotlin.session.SessionRepository
-import com.example.maiakotlin.TournamentBracket
-import com.example.maiakotlin.TournamentController
-import com.example.maiakotlin.TournamentPairing
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
@@ -123,6 +121,7 @@ data class AppUiState(
     val tournamentPairings: List<TournamentPairing> = emptyList(),
     val tournamentResults: Map<String, String> = emptyMap(),
     val tournamentHikaruSpawned: Boolean = false,
+    val tournamentCompletedCount: Int = 0,
     val tournamentPaused: Boolean = false,
     val tournamentPausedAt: Long? = null,
     val unratedTournaments: List<UnratedTournamentRecord> = emptyList()
@@ -133,6 +132,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: SessionRepository = SessionRepository(
         File(application.filesDir, "maia_session.json")
     )
+    private val tournamentPrefs by lazy {
+        application.getSharedPreferences("maia_tournament_prefs", Context.MODE_PRIVATE)
+    }
     private val maiaEngine: MaiaEngine = MaiaEngine()
     private val maiaPlaySettings: MaiaPlaySettings = MaiaPlaySettings()
 
@@ -141,6 +143,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var clockJob: Job? = null
     private var gameGeneration: Long = 0L
+    private var spectatorGeneration: Long = 0L
     private var gameTransitionPending = false
     private var startsWithMaiaAfterTransition = false
 
@@ -165,7 +168,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             RatingPool.Unlimited -> uiState.playerRating
         }.toInt()
 
-        val minDiff = availableMaiaBots.map { abs(it - playerElo) }.minOrNull() ?: 0
+        val minDiff = availableMaiaBots.minOfOrNull { abs(it - playerElo) } ?: 0
         val tiedBots = availableMaiaBots.filter { abs(it - playerElo) == minDiff }
         val trueElo = tiedBots.random()
 
@@ -201,6 +204,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 uiState = uiState.copy(
                     modelStatusMessage = "Failed to auto-load saved model: ${err.message}"
                 )
+                onReady()
             }
         }
     }
@@ -271,6 +275,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val defaultTime = TimePreset.Rapid10_0
         val freshBoard = BoardState.initial()
 
+        val savedTournamentElo = tournamentPrefs.getInt("tournament_elo", 1500)
+        val savedCompletedCount = tournamentPrefs.getInt("tournament_completed_count", 0)
+
         return AppUiState(
             selectedTab = 0,
             rated = false,
@@ -309,7 +316,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     pool = RatingPool.Rapid
                 )
             },
-            ratingHistory = rapidHist
+            ratingHistory = rapidHist,
+            tournamentElo = savedTournamentElo,
+            tournamentCompletedCount = savedCompletedCount
         )
     }
 
@@ -433,7 +442,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             "Your turn"
         }
 
-        // Dynamic matchmaking for rated/ladder games: closest Maia bot, random tie-break
         if ((uiState.rated || uiState.ladderEnabled) && !isUnlimited) {
             selectDynamicOpponent(poolFor(preset))
         }
@@ -485,7 +493,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // Queue a premove while Maia is thinking
         if (uiState.isMaiaThinking || uiState.board.whiteToMove != uiState.playerIsWhite) {
             val from = uiState.selectedSquare
             val piece = uiState.board.pieceAt(square)
@@ -639,7 +646,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val uciMap = legalMoves.associateBy { move -> move.toUci() }
-            val resolved = maiaPlaySettings.forFen(startFen)
+            maiaPlaySettings.forFen(startFen)
             val prediction = runCatching {
                 maiaEngine.predict(
                     positions = listOf(startFen),
@@ -679,7 +686,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            // Human-like pacing: deduct actual ONNX inference duration from target delay.
             val preset = uiState.timePreset
             val baseSeconds = if (preset.initialMillis > 0L) (preset.initialMillis / 1000L).toInt() else null
             val incrementSeconds = (preset.incrementMillis / 1000L).toInt()
@@ -734,7 +740,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            // Execute queued premove if still legal
             if (queuedFrom != null && queuedTo != null) {
                 val preMoveApplied = moved.tryApplyMove(queuedFrom, queuedTo, PieceRole.Queen)
                 if (preMoveApplied != null) {
@@ -868,7 +873,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportLatestPgn(): String {
-        // Priority 1: Active game currently on the board
         if (uiState.board.moveHistory.isNotEmpty()) {
             return buildPgn(
                 moves = uiState.board.moveHistory,
@@ -878,7 +882,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        // Priority 2: A specific game selected from history
         uiState.selectedGameId?.let { id ->
             uiState.recentGames.find { it.id == id }?.takeIf { it.pgn.isNotBlank() }?.let { game ->
                 return buildPgn(
@@ -890,7 +893,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Priority 3: Fall back to the most recent game
         val latest = uiState.recentGames.firstOrNull()
         if (latest != null && latest.pgn.isNotBlank()) {
             return buildPgn(
@@ -901,7 +903,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        // Priority 4: Nothing to export
         return buildPgn(moves = emptyList(), white = "You", black = "Maia", result = "*")
     }
 
@@ -929,8 +930,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         uiState = uiState.copy(statusBanner = "Maia declined draw")
     }
 
+    // FIX: Uses its own spectatorGeneration so live Maia vs Maia matches
+    // never collide with or get killed by human gameGeneration changes.
     fun startSpectatorMatch(whiteElo: Int, blackElo: Int) {
-        gameGeneration++
+        spectatorGeneration++
         uiState = uiState.copy(
             spectatorMode = true,
             spectatorWhiteElo = whiteElo,
@@ -942,7 +945,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopSpectatorMatch() {
-        gameGeneration++
+        spectatorGeneration++
         uiState = uiState.copy(
             spectatorMode = false,
             spectatorWhiteElo = 0,
@@ -954,6 +957,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun advanceSpectatorMove() {
         if (!uiState.spectatorMode) return
+        val expectedSpectatorGen = spectatorGeneration
 
         val board = uiState.spectatorBoard
         val status = ChessRules.evaluateStatus(board)
@@ -964,7 +968,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         val legalMoves = ChessRules.generateLegalMoves(board)
         if (legalMoves.isEmpty()) {
-            uiState = uiState.copy(spectatorResult = "Draw")
+            uiState = uiState.copy(spectatorResult = "1/2-1/2")
             return
         }
 
@@ -973,15 +977,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val opponentElo = if (board.isWhiteTurn) uiState.spectatorBlackElo else uiState.spectatorWhiteElo
 
         viewModelScope.launch {
-            val prediction = runCatching {
-                maiaEngine.predict(
-                    positions = listOf(board.toFen()),
-                    selfElo = selfElo,
-                    opponentElo = opponentElo
-                )
-            }.getOrNull()
+            val prediction = if (maiaEngine.isLoaded) {
+                runCatching {
+                    maiaEngine.predict(
+                        positions = listOf(board.toFen()),
+                        selfElo = selfElo,
+                        opponentElo = opponentElo
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
 
-            if (!uiState.spectatorMode) return@launch
+            if (expectedSpectatorGen != spectatorGeneration || !uiState.spectatorMode) return@launch
 
             val chosenUci = if (prediction != null) {
                 val logits = prediction.moveLogits
@@ -1000,8 +1008,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
             val chosenMove = uciMap[chosenUci] ?: uciMap.values.random()
             val moved = board.tryApplyMove(chosenMove.from, chosenMove.to, chosenMove.promotion) ?: board
-
             val newStatus = ChessRules.evaluateStatus(moved)
+
             uiState = uiState.copy(
                 spectatorBoard = moved,
                 spectatorResult = if (newStatus.isGameOver && newStatus.resultString != null) newStatus.resultString else null
@@ -1009,39 +1017,51 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun saveTournamentMeta(elo: Int = uiState.tournamentElo, completedCount: Int = uiState.tournamentCompletedCount) {
+        tournamentPrefs.edit()
+            .putInt("tournament_elo", elo)
+            .putInt("tournament_completed_count", completedCount)
+            .apply()
+    }
+
+    // FIX: If a tournament for this mode/bracket is already active with unplayed games,
+    // keep the existing schedule instead of resetting it every time you reopen the screen.
     fun startTournament(
         mode: String,
         bracket: TournamentBracket,
-        humanElo: Int
+        humanElo: Int,
+        forceReset: Boolean = false
     ) {
+        val hasActiveSameTournament = !forceReset &&
+            uiState.tournamentMode == mode &&
+            uiState.tournamentBracket == bracket &&
+            uiState.tournamentPairings.isNotEmpty()
+
+        if (hasActiveSameTournament) {
+            return
+        }
+
         val now = System.currentTimeMillis()
         val startTime = if (mode == "rated") now else null
         var pairings = TournamentController.createRoundRobin(
             humanName = "You",
-            humanElo = humanElo,
+            humanElo = uiState.tournamentElo.takeIf { it > 0 } ?: humanElo,
             bracket = bracket,
             maiaElos = bracket.maiaElos
         )
 
         var hikaruSpawned = false
-        if (mode == "rated" && TournamentController.bracketNeedsHikaru(bracket) && !uiState.tournamentHikaruSpawned) {
-            val roll = Random(System.nanoTime()).nextInt(10) + 1
-            if (roll <= 5) { // 1-in-5 to 1-in-10 chance (using 1-in-5 here)
-                val roundNum = (pairings.maxByOrNull { it.round }?.round ?: 1) + 1
-                val hikaruPairing = TournamentController.createHikaruPairing(
-                    round = roundNum,
-                    humanId = "human",
-                    humanName = "You",
-                    humanElo = humanElo
-                )
-                pairings = pairings + listOf(hikaruPairing)
-                hikaruSpawned = true
-            }
+        if (TournamentController.shouldSpawnHikaru(uiState.tournamentCompletedCount + 1, cadence = 3)) {
+            pairings = TournamentController.injectHikaruPairing(
+                pairings = pairings,
+                humanName = "You",
+                humanElo = uiState.tournamentElo
+            )
+            hikaruSpawned = true
         }
 
         uiState = uiState.copy(
             tournamentMode = mode,
-            tournamentElo = humanElo,
             tournamentStartTime = startTime,
             tournamentTakebacksUsed = 0,
             tournamentBracket = bracket,
@@ -1056,68 +1076,53 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun redrawTournament(forfeit: Boolean = false) {
         val currentBracket = uiState.tournamentBracket ?: return
         val currentMode = uiState.tournamentMode ?: return
-        val humanElo = uiState.tournamentElo
+        var updatedElo = uiState.tournamentElo
 
         if (!forfeit) {
-            // Check if all games are played
             val unplayed = uiState.tournamentPairings.filter { it.result == null }
             if (unplayed.isNotEmpty()) {
-                // Block redraw unless user forfeits
                 return
             }
         }
 
-        // If forfeiting, count all unplayed games as losses toward Tournament Elo
         if (forfeit && currentMode == "rated") {
-            val unplayed = uiState.tournamentPairings.filter { it.result == null }
-            var eloDelta = 0
-            for (p in unplayed) {
-                val humanIsWhite = p.white.id == "human"
-                val opponentElo = if (humanIsWhite) p.black.elo else p.white.elo
-                // Loss: -25 per unplayed game (simplified)
-                eloDelta -= 25
-                // Record as loss
-                val result = if (humanIsWhite) "0-1" else "1-0"
-                uiState = uiState.copy(
-                    tournamentResults = uiState.tournamentResults + (p.id to result)
-                )
+            val unplayedHumanGames = uiState.tournamentPairings.filter {
+                it.result == null && (it.white.isHuman || it.black.isHuman)
             }
-            uiState = uiState.copy(tournamentElo = (uiState.tournamentElo + eloDelta).coerceAtLeast(100))
+            updatedElo = (updatedElo - unplayedHumanGames.size * 25).coerceAtLeast(100)
         }
 
-        // Redraw
+        val nextCompleted = uiState.tournamentCompletedCount + 1
+        saveTournamentMeta(elo = updatedElo, completedCount = nextCompleted)
+
         var pairings = TournamentController.createRoundRobin(
             humanName = "You",
-            humanElo = humanElo,
+            humanElo = updatedElo,
             bracket = currentBracket,
-            maiaElos = currentBracket.maiaElos
+            maiaElos = currentBracket.maiaElos,
+            shuffleSeats = true
         )
 
         var hikaruSpawned = false
-        if (currentMode == "rated" && TournamentController.bracketNeedsHikaru(currentBracket)) {
-            val roll = Random(System.nanoTime()).nextInt(10) + 1
-            if (roll <= 5) {
-                val roundNum = (pairings.maxByOrNull { it.round }?.round ?: 1) + 1
-                val hikaruPairing = TournamentController.createHikaruPairing(
-                    round = roundNum,
-                    humanId = "human",
-                    humanName = "You",
-                    humanElo = humanElo
-                )
-                pairings = pairings + listOf(hikaruPairing)
-                hikaruSpawned = true
-            }
+        if (TournamentController.shouldSpawnHikaru(nextCompleted + 1, cadence = 3)) {
+            pairings = TournamentController.injectHikaruPairing(
+                pairings = pairings,
+                humanName = "You",
+                humanElo = updatedElo
+            )
+            hikaruSpawned = true
         }
 
         uiState = uiState.copy(
             tournamentMode = currentMode,
-            tournamentElo = humanElo,
+            tournamentElo = updatedElo,
             tournamentStartTime = if (currentMode == "rated") System.currentTimeMillis() else null,
             tournamentTakebacksUsed = 0,
             tournamentBracket = currentBracket,
             tournamentPairings = pairings,
             tournamentResults = emptyMap(),
             tournamentHikaruSpawned = hikaruSpawned,
+            tournamentCompletedCount = nextCompleted,
             tournamentPaused = false,
             tournamentPausedAt = null
         )
@@ -1129,16 +1134,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTournamentResult(pairingId: String, result: String) {
         val pairing = uiState.tournamentPairings.find { it.id == pairingId } ?: return
+        val wasAlreadyScored = pairing.result != null
 
-        // Update result in pairings
         val updatedPairings = uiState.tournamentPairings.map { p ->
             if (p.id == pairingId) p.copy(result = result) else p
         }
 
-        // Update Tournament Elo (rated only)
         var newElo = uiState.tournamentElo
-        if (uiState.tournamentMode == "rated") {
-            val humanIsWhite = pairing.white.id == "human"
+        val isHumanMatch = pairing.white.isHuman || pairing.black.isHuman
+        if (!wasAlreadyScored && uiState.tournamentMode == "rated" && isHumanMatch) {
+            val humanIsWhite = pairing.white.isHuman
             val opponentElo = if (humanIsWhite) pairing.black.elo else pairing.white.elo
             val score = when (result) {
                 "1-0" -> if (humanIsWhite) 1.0 else 0.0
@@ -1146,42 +1151,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 "1/2-1/2" -> 0.5
                 else -> 0.0
             }
-            val expected = 1.0 / (1.0 + Math.pow(10.0, (opponentElo - newElo) / 400.0))
+            val expected = 1.0 / (1.0 + 10.0.pow((opponentElo - newElo) / 400.0))
             val delta = ((score - expected) * 32).roundToInt()
-            newElo = (newElo + delta).coerceAtLeast(100).coerceAtMost(3000)
+            newElo = (newElo + delta).coerceIn(100, 3000)
+            saveTournamentMeta(elo = newElo)
         }
 
-        // If unrated and all games complete, save to unrated tournaments
-        if (uiState.tournamentMode == "unrated") {
-            val allComplete = updatedPairings.all { it.result != null }
-            if (allComplete) {
-                val totalScore = updatedPairings.sumOf { p ->
-                    when (p.result) {
-                        "1-0" -> if (p.white.id == "human") 1.0 else 0.0
-                        "0-1" -> if (p.black.id == "human") 1.0 else 0.0
-                        "1/2-1/2" -> 0.5
-                        else -> 0.0
-                    }
+        val allComplete = updatedPairings.isNotEmpty() && updatedPairings.all { it.result != null }
+        if (uiState.tournamentMode == "unrated" && allComplete) {
+            val totalScore = updatedPairings.sumOf { p ->
+                when (p.result) {
+                    "1-0" -> if (p.white.isHuman) 1.0 else 0.0
+                    "0-1" -> if (p.black.isHuman) 1.0 else 0.0
+                    "1/2-1/2" -> 0.5
+                    else -> 0.0
                 }
-                val record = UnratedTournamentRecord(
-                    id = "unrated_${System.currentTimeMillis()}",
-                    bracketTitle = uiState.tournamentBracket?.title ?: "Unknown",
-                    completedAt = System.currentTimeMillis(),
-                    score = totalScore,
-                    gamesPlayed = updatedPairings.size
-                )
-                uiState = uiState.copy(
-                    unratedTournaments = listOf(record) + uiState.unratedTournaments,
-                    tournamentMode = null,
-                    tournamentPairings = emptyList(),
-                    tournamentResults = emptyMap(),
-                    tournamentBracket = null,
-                    tournamentStartTime = null,
-                    tournamentTakebacksUsed = 0,
-                    tournamentHikaruSpawned = false
-                )
-                return
             }
+            val humanGamesCount = updatedPairings.count { it.white.isHuman || it.black.isHuman }
+            val record = UnratedTournamentRecord(
+                id = "unrated_${System.currentTimeMillis()}",
+                bracketTitle = uiState.tournamentBracket?.title ?: "Unknown",
+                completedAt = System.currentTimeMillis(),
+                score = totalScore,
+                gamesPlayed = humanGamesCount
+            )
+            val nextCompleted = uiState.tournamentCompletedCount + 1
+            saveTournamentMeta(elo = newElo, completedCount = nextCompleted)
+            uiState = uiState.copy(
+                unratedTournaments = listOf(record) + uiState.unratedTournaments,
+                tournamentMode = null,
+                tournamentPairings = emptyList(),
+                tournamentResults = emptyMap(),
+                tournamentBracket = null,
+                tournamentStartTime = null,
+                tournamentTakebacksUsed = 0,
+                tournamentHikaruSpawned = false,
+                tournamentCompletedCount = nextCompleted
+            )
+            return
         }
 
         uiState = uiState.copy(
@@ -1202,7 +1209,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun resumeTournament() {
         if (!uiState.tournamentPaused) return
         val pauseDuration = System.currentTimeMillis() - (uiState.tournamentPausedAt ?: 0L)
-        // Extend deadline by pause duration
         val newStartTime = (uiState.tournamentStartTime ?: 0L) + pauseDuration
         uiState = uiState.copy(
             tournamentPaused = false,
@@ -1213,17 +1219,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun isTournamentExpired(): Boolean {
         if (uiState.tournamentMode != "rated") return false
-        val startTime = uiState.tournamentStartTime ?: return false
-        val threeDaysMs = 3L * 24 * 60 * 60 * 1000
-        return System.currentTimeMillis() - startTime > threeDaysMs
+        return TournamentController.remainingMillis(uiState.tournamentStartTime) <= 0L
     }
 
     fun tournamentDaysRemaining(): Int {
         if (uiState.tournamentMode != "rated") return 0
-        val startTime = uiState.tournamentStartTime ?: return 0
-        val threeDaysMs = 3L * 24 * 60 * 60 * 1000
-        val remaining = threeDaysMs - (System.currentTimeMillis() - startTime)
-        return (remaining / (24 * 60 * 60 * 1000)).coerceAtLeast(0).toInt()
+        val remaining = TournamentController.remainingMillis(uiState.tournamentStartTime)
+        return (remaining / (24L * 60L * 60L * 1000L)).toInt()
     }
 
     fun isBracketUnlocked(bracket: TournamentBracket): Boolean {
@@ -1232,7 +1234,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun tournamentTakebacksRemaining(): Int {
         if (uiState.tournamentMode == "unrated") return Int.MAX_VALUE
-        return 0 // Rated: zero takebacks
+        return 0
     }
 
     private fun concludeGame(result: GameResult, reason: String) {
@@ -1290,7 +1292,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             pool = pool
         )
 
-        // Persist completed game to disk so history survives process death
         repository.archiveCompleted(
             board = uiState.board,
             playerIsWhite = uiState.playerIsWhite,
@@ -1405,6 +1406,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         gameGeneration++
+        spectatorGeneration++
         clockJob?.cancel()
         runBlocking { maiaEngine.close() }
     }
