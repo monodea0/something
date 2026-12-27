@@ -389,8 +389,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         uiState = uiState.copy(boardFlipped = !uiState.boardFlipped)
     }
 
+    fun hasActiveUnfinishedGame(): Boolean {
+        return uiState.gameActive && uiState.gameResult == null
+    }
+
+    private fun saveAbandonedGamePgn() {
+        runCatching {
+            val app = getApplication<Application>()
+            val dir = File(app.filesDir, "abandoned_games")
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, "abandoned_${System.currentTimeMillis()}.pgn")
+            file.writeText(exportLatestPgn())
+        }
+    }
+
     fun saveAndLeaveToHome() {
         persistActiveGame()
+        if (uiState.gameActive && uiState.gameResult == null) {
+            saveAbandonedGamePgn()
+        }
         uiState = uiState.copy(selectedTab = 0, selectedSquare = null)
     }
 
@@ -417,6 +434,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startNewGame() {
+        if (hasActiveUnfinishedGame()) return
         gameGeneration++
         val chosenSide = uiState.sideChoice
         val importedFen = uiState.setupFen
@@ -930,8 +948,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         uiState = uiState.copy(statusBanner = "Maia declined draw")
     }
 
-    // FIX: Uses its own spectatorGeneration so live Maia vs Maia matches
-    // never collide with or get killed by human gameGeneration changes.
     fun startSpectatorMatch(whiteElo: Int, blackElo: Int) {
         spectatorGeneration++
         uiState = uiState.copy(
@@ -1024,8 +1040,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
-    // FIX: If a tournament for this mode/bracket is already active with unplayed games,
-    // keep the existing schedule instead of resetting it every time you reopen the screen.
     fun startTournament(
         mode: String,
         bracket: TournamentBracket,
