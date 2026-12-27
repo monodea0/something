@@ -27,6 +27,7 @@ import com.example.maiakotlin.engine.MaiaPlaySettings
 import com.example.maiakotlin.rating.Glicko2
 import com.example.maiakotlin.rating.RatingPoint
 import com.example.maiakotlin.rating.RatingPool
+import com.example.maiakotlin.session.ActiveSessionSnapshot
 import com.example.maiakotlin.session.SessionRepository
 import kotlin.math.abs
 import kotlin.math.pow
@@ -90,6 +91,8 @@ data class AppUiState(
     val isMaiaThinking: Boolean = false,
     val whiteTimeMillis: Long = TimePreset.Rapid10_0.initialMillis,
     val blackTimeMillis: Long = TimePreset.Rapid10_0.initialMillis,
+    val ratedSavedGame: ActiveSessionSnapshot? = null,
+    val unratedSavedGame: ActiveSessionSnapshot? = null,
     val playerRating: Float = 1500f,
     val ratingDeviation: Float = 180f,
     val bulletRating: Float = 1500f,
@@ -130,7 +133,7 @@ data class AppUiState(
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: SessionRepository = SessionRepository(
-        File(application.filesDir, "maia_session.json")
+        File(application.filesDir, "maia_session")
     )
     private val tournamentPrefs by lazy {
         application.getSharedPreferences("maia_tournament_prefs", Context.MODE_PRIVATE)
@@ -142,14 +145,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     private var clockJob: Job? = null
+    private var spectatorJob: Job? = null
     private var gameGeneration: Long = 0L
     private var spectatorGeneration: Long = 0L
     private var gameTransitionPending = false
     private var startsWithMaiaAfterTransition = false
 
-    init {
-        // Heavy model loading and game clocks start after the route transition settles.
-    }
+    private fun currentModeKey(rated: Boolean = uiState.ladderEnabled || uiState.rated): String =
+        if (rated) "rated" else "unrated"
 
     private fun poolFor(preset: TimePreset): RatingPool = when {
         preset.initialMillis <= 0L -> RatingPool.Unlimited
@@ -277,6 +280,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         val savedTournamentElo = tournamentPrefs.getInt("tournament_elo", 1500)
         val savedCompletedCount = tournamentPrefs.getInt("tournament_completed_count", 0)
+        val ratedSaved = repository.loadActive("rated")
+        val unratedSaved = repository.loadActive("unrated")
 
         return AppUiState(
             selectedTab = 0,
@@ -297,6 +302,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             statusBanner = "Tap board to start",
             whiteTimeMillis = defaultTime.initialMillis,
             blackTimeMillis = defaultTime.initialMillis,
+            ratedSavedGame = ratedSaved,
+            unratedSavedGame = unratedSaved,
             playerRating = rapid.rating.toFloat(),
             ratingDeviation = rapid.rd.toFloat(),
             bulletRating = bullet.rating.toFloat(),
@@ -404,12 +411,67 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveAndLeaveToHome() {
-        persistActiveGame()
+        if (uiState.spectatorMode) {
+            stopSpectatorMatch()
+            uiState = uiState.copy(selectedTab = 0, selectedSquare = null)
+            return
+        }
         if (uiState.gameActive && uiState.gameResult == null) {
+            persistActiveGame()
             saveAbandonedGamePgn()
         }
-        uiState = uiState.copy(selectedTab = 0, selectedSquare = null)
+        clockJob?.cancel()
+        uiState = uiState.copy(
+            selectedTab = 0,
+            selectedSquare = null,
+            gameActive = false,
+            isMaiaThinking = false
+        )
     }
+
+    fun resumeSavedGameForMode(rated: Boolean): Boolean {
+        val mode = if (rated) "rated" else "unrated"
+        val snapshot = repository.loadActive(mode) ?: return false
+        val restoredBoard = runCatching { BoardState.parseFen(snapshot.fen) }
+            .getOrElse { BoardState.initial() }
+        val movesList = if (snapshot.moves.isBlank()) emptyList() else snapshot.moves.split(" ")
+        val boardWithMoves = restoredBoard.copy(
+            moveHistory = movesList,
+            fenHistory = listOf(snapshot.fen),
+            ply = movesList.size
+        )
+        val isWhiteTurn = boardWithMoves.isWhiteTurn
+        val maiaTurn = snapshot.gameActiveTurn(isWhiteTurn, snapshot.playerIsWhite)
+
+        gameGeneration++
+        uiState = uiState.copy(
+            rated = rated,
+            ladderEnabled = rated,
+            board = boardWithMoves,
+            viewedPly = boardWithMoves.ply,
+            targetElo = snapshot.elo,
+            playerIsWhite = snapshot.playerIsWhite,
+            boardFlipped = !snapshot.playerIsWhite,
+            whiteTimeMillis = snapshot.whiteTimeMillis,
+            blackTimeMillis = snapshot.blackTimeMillis,
+            gameActive = true,
+            gameResult = null,
+            spectatorMode = false,
+            isMaiaThinking = maiaTurn,
+            statusBanner = if (maiaTurn) "Maia thinking..." else "Resumed",
+            selectedSquare = null,
+            premoveFrom = null,
+            premoveTo = null,
+            ratedSavedGame = if (rated) snapshot else uiState.ratedSavedGame,
+            unratedSavedGame = if (!rated) snapshot else uiState.unratedSavedGame
+        )
+        gameTransitionPending = true
+        startsWithMaiaAfterTransition = maiaTurn
+        return true
+    }
+
+    private fun ActiveSessionSnapshot.gameActiveTurn(isWhiteTurn: Boolean, playerIsWhite: Boolean): Boolean =
+        isWhiteTurn != playerIsWhite
 
     fun importFen(fen: String): String? {
         return try {
@@ -434,7 +496,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startNewGame() {
-        if (hasActiveUnfinishedGame()) return
+        if (uiState.gameActive && uiState.gameResult == null) {
+            persistActiveGame()
+        }
         gameGeneration++
         val chosenSide = uiState.sideChoice
         val importedFen = uiState.setupFen
@@ -479,6 +543,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             boardFlipped = !side,
             gameActive = true,
             gameResult = null,
+            spectatorMode = false,
             isMaiaThinking = startsWithMaia,
             statusBanner = initialBanner,
             whiteTimeMillis = preset.initialMillis,
@@ -490,6 +555,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onGameTransitionSettled() {
+        if (uiState.spectatorMode) {
+            startSpectatorLoop()
+            return
+        }
         if (!gameTransitionPending) return
         gameTransitionPending = false
         val shouldTriggerMaia = startsWithMaiaAfterTransition
@@ -505,6 +574,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onSquareTapped(square: Square) {
+        if (uiState.spectatorMode) return
         if (!uiState.gameActive || uiState.gameResult != null) return
         if (uiState.viewedPly != uiState.board.ply) {
             uiState = uiState.copy(viewedPly = uiState.board.ply, selectedSquare = null)
@@ -949,26 +1019,50 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startSpectatorMatch(whiteElo: Int, blackElo: Int) {
+        clockJob?.cancel()
         spectatorGeneration++
+        val fresh = BoardState.initial()
         uiState = uiState.copy(
             spectatorMode = true,
             spectatorWhiteElo = whiteElo,
             spectatorBlackElo = blackElo,
-            spectatorBoard = BoardState.initial(),
-            spectatorResult = null
+            spectatorBoard = fresh,
+            spectatorResult = null,
+            board = fresh,
+            viewedPly = 0,
+            targetElo = blackElo,
+            playerIsWhite = true,
+            boardFlipped = false,
+            gameActive = false,
+            gameResult = null,
+            isMaiaThinking = true,
+            statusBanner = "Bot battle: Maia $whiteElo vs Maia $blackElo"
         )
-        advanceSpectatorMove()
+        autoLoadExistingModel { startSpectatorLoop() }
     }
 
     fun stopSpectatorMatch() {
         spectatorGeneration++
+        spectatorJob?.cancel()
         uiState = uiState.copy(
             spectatorMode = false,
             spectatorWhiteElo = 0,
             spectatorBlackElo = 0,
             spectatorBoard = BoardState.initial(),
-            spectatorResult = null
+            spectatorResult = null,
+            isMaiaThinking = false
         )
+    }
+
+    private fun startSpectatorLoop() {
+        spectatorJob?.cancel()
+        val expectedGen = spectatorGeneration
+        spectatorJob = viewModelScope.launch {
+            while (expectedGen == spectatorGeneration && uiState.spectatorMode && uiState.spectatorResult == null) {
+                advanceSpectatorMove()
+                delay(650L)
+            }
+        }
     }
 
     fun advanceSpectatorMove() {
@@ -978,13 +1072,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val board = uiState.spectatorBoard
         val status = ChessRules.evaluateStatus(board)
         if (status.isGameOver && status.resultString != null) {
-            uiState = uiState.copy(spectatorResult = status.resultString)
+            uiState = uiState.copy(
+                spectatorResult = status.resultString,
+                isMaiaThinking = false,
+                statusBanner = "Bot battle finished: ${status.resultString}"
+            )
             return
         }
 
         val legalMoves = ChessRules.generateLegalMoves(board)
         if (legalMoves.isEmpty()) {
-            uiState = uiState.copy(spectatorResult = "1/2-1/2")
+            uiState = uiState.copy(
+                spectatorResult = "1/2-1/2",
+                isMaiaThinking = false,
+                statusBanner = "Bot battle draw"
+            )
             return
         }
 
@@ -1025,10 +1127,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val chosenMove = uciMap[chosenUci] ?: uciMap.values.random()
             val moved = board.tryApplyMove(chosenMove.from, chosenMove.to, chosenMove.promotion) ?: board
             val newStatus = ChessRules.evaluateStatus(moved)
+            val resultStr = if (newStatus.isGameOver && newStatus.resultString != null) newStatus.resultString else null
 
             uiState = uiState.copy(
                 spectatorBoard = moved,
-                spectatorResult = if (newStatus.isGameOver && newStatus.resultString != null) newStatus.resultString else null
+                board = moved,
+                viewedPly = moved.ply,
+                spectatorResult = resultStr,
+                isMaiaThinking = resultStr == null,
+                statusBanner = resultStr?.let { "Bot battle: $it" }
+                    ?: "Maia ${uiState.spectatorWhiteElo} vs Maia ${uiState.spectatorBlackElo}"
             )
         }
     }
@@ -1263,6 +1371,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         val pool = poolFor(uiState.timePreset)
         val isRatedGame = (uiState.rated || uiState.ladderEnabled) && pool != RatingPool.Unlimited
+        val modeKey = currentModeKey(isRatedGame)
         var nextBullet = uiState.bulletRating
         var nextBlitz = uiState.blitzRating
         var nextRapid = uiState.rapidRating
@@ -1310,7 +1419,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             board = uiState.board,
             playerIsWhite = uiState.playerIsWhite,
             elo = uiState.targetElo,
-            result = result
+            result = result,
+            modeKey = modeKey
         )
 
         uiState = uiState.copy(
@@ -1318,6 +1428,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             gameResult = result,
             isMaiaThinking = false,
             statusBanner = "${result.pgnTag} • $reason",
+            ratedSavedGame = if (modeKey == "rated") null else uiState.ratedSavedGame,
+            unratedSavedGame = if (modeKey == "unrated") null else uiState.unratedSavedGame,
             playerRating = nextRating,
             bulletRating = nextBullet,
             blitzRating = nextBlitz,
@@ -1332,12 +1444,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun persistActiveGame() {
+        val isRated = uiState.rated || uiState.ladderEnabled
+        val modeKey = currentModeKey(isRated)
         runCatching {
             repository.saveActive(
                 board = uiState.board,
                 playerIsWhite = uiState.playerIsWhite,
-                elo = uiState.targetElo
+                elo = uiState.targetElo,
+                modeKey = modeKey,
+                whiteTimeMillis = uiState.whiteTimeMillis,
+                blackTimeMillis = uiState.blackTimeMillis
             )
+            val snapshot = repository.loadActive(modeKey)
+            uiState = if (isRated) {
+                uiState.copy(ratedSavedGame = snapshot)
+            } else {
+                uiState.copy(unratedSavedGame = snapshot)
+            }
         }
     }
 
@@ -1422,6 +1545,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         gameGeneration++
         spectatorGeneration++
         clockJob?.cancel()
+        spectatorJob?.cancel()
         runBlocking { maiaEngine.close() }
     }
 
