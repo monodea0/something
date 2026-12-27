@@ -17,33 +17,99 @@ data class RecentSession(
     val moves: String
 )
 
+data class ActiveSessionSnapshot(
+    val id: String,
+    val modeKey: String,
+    val playerIsWhite: Boolean,
+    val elo: Int,
+    val fen: String,
+    val moves: String,
+    val whiteTimeMillis: Long,
+    val blackTimeMillis: Long
+)
+
 /**
  * Transactional JSON storage inspired by session_repository.dart:
- * Writes to .pending first and rotates .previous before replacing active.json.
+ * Writes to .pending first and rotates .previous before replacing active files.
  */
 class SessionRepository(private val rootDir: File) {
-    private val activeFile = File(rootDir, "active.json")
     private val gamesDir = File(rootDir, "games").apply { mkdirs() }
-    private var activeId: String? = null
+    private val activeIds = mutableMapOf<String, String>()
 
-    fun saveActive(board: BoardState, playerIsWhite: Boolean, elo: Int) {
-        val id = activeId ?: System.currentTimeMillis().toString().also { activeId = it }
+    private fun normalizeMode(modeKey: String): String =
+        if (modeKey.equals("rated", ignoreCase = true)) "rated" else "unrated"
+
+    private fun activeFileFor(modeKey: String): File =
+        File(rootDir, "active_${normalizeMode(modeKey)}.json")
+
+    fun saveActive(
+        board: BoardState,
+        playerIsWhite: Boolean,
+        elo: Int,
+        modeKey: String = "unrated",
+        whiteTimeMillis: Long = 0L,
+        blackTimeMillis: Long = 0L
+    ) {
+        val mode = normalizeMode(modeKey)
+        val id = activeIds[mode] ?: loadActive(mode)?.id ?: System.currentTimeMillis().toString()
+        activeIds[mode] = id
         val json = JSONObject().apply {
             put("id", id)
+            put("modeKey", mode)
             put("updatedAt", System.currentTimeMillis())
             put("playerIsWhite", playerIsWhite)
             put("elo", elo)
             put("fen", board.toFen())
             put("moves", board.moveHistory.joinToString(" "))
+            put("whiteTimeMillis", whiteTimeMillis)
+            put("blackTimeMillis", blackTimeMillis)
             put("result", "Incomplete")
         }
-        writeTransactional(activeFile, json.toString())
+        writeTransactional(activeFileFor(mode), json.toString())
     }
 
-    fun archiveCompleted(board: BoardState, playerIsWhite: Boolean, elo: Int, result: GameResult) {
-        val id = activeId ?: System.currentTimeMillis().toString()
+    fun loadActive(modeKey: String): ActiveSessionSnapshot? {
+        val mode = normalizeMode(modeKey)
+        val file = activeFileFor(mode)
+        if (!file.exists() || file.length() == 0L) return null
+        return runCatching {
+            val obj = JSONObject(file.readText())
+            val id = obj.getString("id")
+            activeIds[mode] = id
+            ActiveSessionSnapshot(
+                id = id,
+                modeKey = obj.optString("modeKey", mode),
+                playerIsWhite = obj.optBoolean("playerIsWhite", true),
+                elo = obj.optInt("elo", 1500),
+                fen = obj.optString("fen", BoardState.INITIAL_FEN),
+                moves = obj.optString("moves", ""),
+                whiteTimeMillis = obj.optLong("whiteTimeMillis", 0L),
+                blackTimeMillis = obj.optLong("blackTimeMillis", 0L)
+            )
+        }.getOrNull()
+    }
+
+    fun clearActive(modeKey: String) {
+        val mode = normalizeMode(modeKey)
+        val file = activeFileFor(mode)
+        file.delete()
+        File("${file.path}.previous").delete()
+        File("${file.path}.pending").delete()
+        activeIds.remove(mode)
+    }
+
+    fun archiveCompleted(
+        board: BoardState,
+        playerIsWhite: Boolean,
+        elo: Int,
+        result: GameResult,
+        modeKey: String = "unrated"
+    ) {
+        val mode = normalizeMode(modeKey)
+        val id = activeIds[mode] ?: System.currentTimeMillis().toString()
         val json = JSONObject().apply {
             put("id", id)
+            put("modeKey", mode)
             put("updatedAt", System.currentTimeMillis())
             put("playerIsWhite", playerIsWhite)
             put("elo", elo)
@@ -52,14 +118,20 @@ class SessionRepository(private val rootDir: File) {
             put("result", result.pgnTag)
         }
         writeTransactional(File(gamesDir, "$id.json"), json.toString())
-        activeFile.delete()
-        activeId = null
+        clearActive(mode)
     }
 
-    fun archiveIncomplete(board: BoardState, playerIsWhite: Boolean, elo: Int) {
-        val id = activeId ?: System.currentTimeMillis().toString()
+    fun archiveIncomplete(
+        board: BoardState,
+        playerIsWhite: Boolean,
+        elo: Int,
+        modeKey: String = "unrated"
+    ) {
+        val mode = normalizeMode(modeKey)
+        val id = activeIds[mode] ?: System.currentTimeMillis().toString()
         val json = JSONObject().apply {
             put("id", id)
+            put("modeKey", mode)
             put("updatedAt", System.currentTimeMillis())
             put("playerIsWhite", playerIsWhite)
             put("elo", elo)
@@ -68,8 +140,7 @@ class SessionRepository(private val rootDir: File) {
             put("result", "Incomplete")
         }
         writeTransactional(File(gamesDir, "$id.json"), json.toString())
-        activeFile.delete()
-        activeId = null
+        clearActive(mode)
     }
 
     fun listRecent(): List<RecentSession> {
