@@ -29,6 +29,10 @@ import com.example.maiakotlin.rating.RatingPoint
 import com.example.maiakotlin.rating.RatingPool
 import com.example.maiakotlin.session.ActiveSessionSnapshot
 import com.example.maiakotlin.session.SessionRepository
+import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -39,10 +43,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 data class PendingPromotion(val from: Square, val to: Square)
 
@@ -165,7 +165,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         else -> RatingPool.Rapid
     }
 
-    private val availableMaiaBots = listOf(600, 800, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2300, 2500, 2600)
+    private val availableMaiaBots = listOf(
+        600, 800, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2300, 2500, 2600
+    )
 
     private fun selectDynamicOpponent(pool: RatingPool) {
         val playerElo = when (pool) {
@@ -439,7 +441,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = repository.loadActive(mode) ?: return false
         val restoredBoard = runCatching { BoardState.parseFen(snapshot.fen) }
             .getOrElse { BoardState.initial() }
-        val movesList = if (snapshot.moves.isBlank()) emptyList() else snapshot.moves.split(" ").filter { it.isNotBlank() }
+        val movesList = if (snapshot.moves.isBlank()) {
+            emptyList()
+        } else {
+            snapshot.moves.split(" ").filter { it.isNotBlank() }
+        }
         val boardWithMoves = restoredBoard.copy(
             moveHistory = movesList,
             fenHistory = listOf(snapshot.fen),
@@ -602,7 +608,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     selectedSquare = null,
                     premoveFrom = from,
                     premoveTo = square,
-                    statusBanner = "Premove queued: ${from.toAlgebraic()}→${square.toAlgebraic()}"
+                    statusBanner = "Premove queued: ${from.toAlgebraic()}->${square.toAlgebraic()}"
                 )
             }
             return
@@ -696,7 +702,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             premoveFrom = null,
             premoveTo = null,
             takebacksUsed = uiState.takebacksUsed + 1,
-            statusBanner = "Takeback (${uiState.takebacksUsed + 1}) • -33% rating delta"
+            statusBanner = "Takeback (${uiState.takebacksUsed + 1}) -33% rating delta"
         )
         persistActiveGame()
     }
@@ -1189,7 +1195,10 @@ $body $result".trim()
         }
     }
 
-    private fun saveTournamentMeta(elo: Int = uiState.tournamentElo, completedCount: Int = uiState.tournamentCompletedCount) {
+    private fun saveTournamentMeta(
+        elo: Int = uiState.tournamentElo,
+        completedCount: Int = uiState.tournamentCompletedCount
+    ) {
         tournamentPrefs.edit()
             .putInt("tournament_elo", elo)
             .putInt("tournament_completed_count", completedCount)
@@ -1332,7 +1341,7 @@ $body $result".trim()
         val allComplete = updatedPairings.isNotEmpty() && updatedPairings.all { it.result != null }
         if (uiState.tournamentMode == "unrated" && allComplete) {
             val bracket = uiState.tournamentBracket ?: TournamentBracket.ClubCircuit
-            val totalScore = updatedPairings.sumOf { p ->
+            val totalScore = updatedPairings.sumOf { p: TournamentPairing ->
                 when (p.result) {
                     "1-0" -> if (p.white.isHuman) 1.0 else 0.0
                     "0-1" -> if (p.black.isHuman) 1.0 else 0.0
@@ -1340,7 +1349,7 @@ $body $result".trim()
                     else -> 0.0
                 }
             }
-            val humanGamesCount = updatedPairings.count { it.white.isHuman || it.black.isHuman }
+            val humanGamesCount = updatedPairings.count { p -> p.white.isHuman || p.black.isHuman }
             val record = UnratedTournamentRecord(
                 id = "unrated_${System.currentTimeMillis()}",
                 bracketTitle = bracket.title,
@@ -1453,9 +1462,18 @@ $body $result".trim()
             nextRating = updated.rating.toFloat()
             nextHistory = hist
             when (pool) {
-                RatingPool.Bullet -> { nextBullet = nextRating; nextBulletHist = hist }
-                RatingPool.Blitz -> { nextBlitz = nextRating; nextBlitzHist = hist }
-                RatingPool.Rapid -> { nextRapid = nextRating; nextRapidHist = hist }
+                RatingPool.Bullet -> {
+                    nextBullet = nextRating
+                    nextBulletHist = hist
+                }
+                RatingPool.Blitz -> {
+                    nextBlitz = nextRating
+                    nextBlitzHist = hist
+                }
+                RatingPool.Rapid -> {
+                    nextRapid = nextRating
+                    nextRapidHist = hist
+                }
                 RatingPool.Unlimited -> Unit
             }
         }
@@ -1470,7 +1488,7 @@ $body $result".trim()
             id = "game_${System.currentTimeMillis()}",
             title = title,
             resultLabel = result.pgnTag,
-            dateLabel = if (uiState.takebacksUsed > 0) "$reason • ${uiState.takebacksUsed} tb" else reason,
+            dateLabel = if (uiState.takebacksUsed > 0) "$reason - ${uiState.takebacksUsed} tb" else reason,
             fen = uiState.board.toFen(),
             pgn = uiState.board.moveHistory.joinToString(" "),
             pool = pool
@@ -1488,7 +1506,7 @@ $body $result".trim()
             gameActive = false,
             gameResult = result,
             isMaiaThinking = false,
-            statusBanner = "${result.pgnTag} • $reason",
+            statusBanner = "${result.pgnTag} - $reason",
             ratedSavedGame = if (modeKey == "rated") null else uiState.ratedSavedGame,
             unratedSavedGame = if (modeKey == "unrated") null else uiState.unratedSavedGame,
             playerRating = nextRating,
