@@ -968,9 +968,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             white = if (g.title.startsWith("Maia ")) g.title.substringBefore(" vs ") else username,
                             black = if (g.title.startsWith("Maia ")) username else g.title.substringAfter(" vs ", "Maia"),
                             result = g.resultLabel
-                        ) + "
-
-"
+                        ) + "\n\n"
                         zos.putNextEntry(ZipEntry("game_${idx + 1}_${g.id}.pgn"))
                         zos.write(pgnText.toByteArray(Charsets.UTF_8))
                         zos.closeEntry()
@@ -989,9 +987,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val username = currentUsername()
         val selectedGames = uiState.recentGames.filter { it.id in uiState.selectedGameIds && it.pgn.isNotBlank() }
         if (selectedGames.isNotEmpty()) {
-            return selectedGames.joinToString("
-
-") { game ->
+            return selectedGames.joinToString("\n\n") { game ->
                 val moves = game.pgn.split(" ").filter { it.isNotBlank() }
                 val white = if (game.title.startsWith("Maia ")) game.title.substringBefore(" vs ") else username
                 val black = if (game.title.startsWith("Maia ")) username else game.title.substringAfter(" vs ", "Maia")
@@ -1047,12 +1043,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val body = moves.chunked(2).mapIndexed { i, pair ->
             "${i + 1}. ${pair.joinToString(" ")}"
         }.joinToString(" ")
-        return "[Event "Maia Kotlin Game"]
-[White "$white"]
-[Black "$black"]
-[Result "$result"]
-
-$body $result".trim()
+        return "[Event \"Maia Kotlin Game\"]\n[White \"$white\"]\n[Black \"$black\"]\n[Result \"$result\"]\n\n$body $result".trim()
     }
 
     fun stepViewedPly(delta: Int) {
@@ -1586,7 +1577,7 @@ $body $result".trim()
         uiState = uiState.copy(
             recentGames = next,
             selectedGameIds = nextSelected,
-            selectedGameId = if (uiState.selectedGameId == id) nextSelected.lastOrNull() else uiState.selectedGameId
+            selectedGameId = if (uiState.selectedGameId == id) next.lastOrNull { it.id in nextSelected }?.id else uiState.selectedGameId
         )
         repository.delete(id)
     }
@@ -1607,7 +1598,7 @@ $body $result".trim()
         }
         uiState = uiState.copy(
             selectedGameIds = next,
-            selectedGameId = next.lastOrNull()
+            selectedGameId = uiState.recentGames.lastOrNull { it.id in next }?.id
         )
     }
 
