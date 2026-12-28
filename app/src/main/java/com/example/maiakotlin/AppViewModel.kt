@@ -110,6 +110,7 @@ data class AppUiState(
     val isImportingModel: Boolean = false,
     val modelStatusMessage: String? = null,
     val selectedGameId: String? = null,
+    val selectedGameIds: Set<String> = emptySet(),
     val previousPlayerRating: Float = 0f,
     val spectatorMode: Boolean = false,
     val spectatorWhiteElo: Int = 0,
@@ -150,6 +151,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var spectatorGeneration: Long = 0L
     private var gameTransitionPending = false
     private var startsWithMaiaAfterTransition = false
+
+    private fun currentUsername(): String =
+        UserPrefs.username.trim().ifEmpty { "Player" }
 
     private fun currentModeKey(rated: Boolean = uiState.ladderEnabled || uiState.rated): String =
         if (rated) "rated" else "unrated"
@@ -267,6 +271,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadInitialState(): AppUiState {
         val ctx = getApplication<Application>()
+        UserPrefs.init(ctx)
         val bullet = Glicko2.loadRating(ctx, RatingPool.Bullet)
         val blitz = Glicko2.loadRating(ctx, RatingPool.Blitz)
         val rapid = Glicko2.loadRating(ctx, RatingPool.Rapid)
@@ -406,7 +411,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val dir = File(app.filesDir, "abandoned_games")
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, "abandoned_${System.currentTimeMillis()}.pgn")
-            file.writeText(exportLatestPgn())
+            file.writeText(exportSelectedOrLatestPgn())
         }
     }
 
@@ -434,7 +439,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = repository.loadActive(mode) ?: return false
         val restoredBoard = runCatching { BoardState.parseFen(snapshot.fen) }
             .getOrElse { BoardState.initial() }
-        val movesList = if (snapshot.moves.isBlank()) emptyList() else snapshot.moves.split(" ")
+        val movesList = if (snapshot.moves.isBlank()) emptyList() else snapshot.moves.split(" ").filter { it.isNotBlank() }
         val boardWithMoves = restoredBoard.copy(
             moveHistory = movesList,
             fenHistory = listOf(snapshot.fen),
@@ -934,24 +939,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportPgnHistoryZip(context: Context): File? {
+        val username = currentUsername()
         return runCatching {
             val outFile = File(context.cacheDir, "maia_pgn_history.zip")
             ZipOutputStream(FileOutputStream(outFile)).use { zos ->
-                if (uiState.recentGames.isEmpty()) {
+                val gamesToExport = if (uiState.selectedGameIds.isNotEmpty()) {
+                    uiState.recentGames.filter { it.id in uiState.selectedGameIds }
+                } else {
+                    uiState.recentGames
+                }
+                if (gamesToExport.isEmpty()) {
                     val pgn = exportLatestPgn()
                     zos.putNextEntry(ZipEntry("latest_game.pgn"))
                     zos.write(pgn.toByteArray(Charsets.UTF_8))
                     zos.closeEntry()
                 } else {
                     val bundle = StringBuilder()
-                    uiState.recentGames.forEachIndexed { idx, g ->
-                        val pgnText = "[Event \"Maia Kotlin Game\"]\n[Title \"${g.title}\"]\n[Result \"${g.resultLabel}\"]\n[Date \"${g.dateLabel}\"]\n\n${g.pgn} ${g.resultLabel}\n\n"
+                    gamesToExport.forEachIndexed { idx, g ->
+                        val moves = g.pgn.split(" ").filter { it.isNotBlank() }
+                        val pgnText = buildPgn(
+                            moves = moves,
+                            white = if (g.title.startsWith("Maia ")) g.title.substringBefore(" vs ") else username,
+                            black = if (g.title.startsWith("Maia ")) username else g.title.substringAfter(" vs ", "Maia"),
+                            result = g.resultLabel
+                        ) + "
+
+"
                         zos.putNextEntry(ZipEntry("game_${idx + 1}_${g.id}.pgn"))
                         zos.write(pgnText.toByteArray(Charsets.UTF_8))
                         zos.closeEntry()
                         bundle.append(pgnText)
                     }
-                    zos.putNextEntry(ZipEntry("all_games.pgn"))
+                    zos.putNextEntry(ZipEntry("selected_games.pgn"))
                     zos.write(bundle.toString().toByteArray(Charsets.UTF_8))
                     zos.closeEntry()
                 }
@@ -960,21 +979,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrNull()
     }
 
+    fun exportSelectedOrLatestPgn(): String {
+        val username = currentUsername()
+        val selectedGames = uiState.recentGames.filter { it.id in uiState.selectedGameIds && it.pgn.isNotBlank() }
+        if (selectedGames.isNotEmpty()) {
+            return selectedGames.joinToString("
+
+") { game ->
+                val moves = game.pgn.split(" ").filter { it.isNotBlank() }
+                val white = if (game.title.startsWith("Maia ")) game.title.substringBefore(" vs ") else username
+                val black = if (game.title.startsWith("Maia ")) username else game.title.substringAfter(" vs ", "Maia")
+                buildPgn(
+                    moves = moves,
+                    white = white,
+                    black = black,
+                    result = game.resultLabel
+                )
+            }
+        }
+        return exportLatestPgn()
+    }
+
     fun exportLatestPgn(): String {
+        val username = currentUsername()
         if (uiState.board.moveHistory.isNotEmpty()) {
             return buildPgn(
                 moves = uiState.board.moveHistory,
-                white = if (uiState.playerIsWhite) "You" else "Maia (${uiState.targetElo})",
-                black = if (uiState.playerIsWhite) "Maia (${uiState.targetElo})" else "You",
+                white = if (uiState.playerIsWhite) username else "Maia (${uiState.targetElo})",
+                black = if (uiState.playerIsWhite) "Maia (${uiState.targetElo})" else username,
                 result = uiState.gameResult?.pgnTag ?: "*"
             )
         }
 
         uiState.selectedGameId?.let { id ->
             uiState.recentGames.find { it.id == id }?.takeIf { it.pgn.isNotBlank() }?.let { game ->
+                val moves = game.pgn.split(" ").filter { it.isNotBlank() }
                 return buildPgn(
-                    moves = game.pgn.split(" "),
-                    white = "You",
+                    moves = moves,
+                    white = username,
                     black = "Maia",
                     result = game.resultLabel
                 )
@@ -983,22 +1025,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         val latest = uiState.recentGames.firstOrNull()
         if (latest != null && latest.pgn.isNotBlank()) {
+            val moves = latest.pgn.split(" ").filter { it.isNotBlank() }
             return buildPgn(
-                moves = latest.pgn.split(" "),
-                white = "You",
+                moves = moves,
+                white = username,
                 black = "Maia",
                 result = latest.resultLabel
             )
         }
 
-        return buildPgn(moves = emptyList(), white = "You", black = "Maia", result = "*")
+        return buildPgn(moves = emptyList(), white = username, black = "Maia", result = "*")
     }
 
     private fun buildPgn(moves: List<String>, white: String, black: String, result: String): String {
         val body = moves.chunked(2).mapIndexed { i, pair ->
             "${i + 1}. ${pair.joinToString(" ")}"
         }.joinToString(" ")
-        return "[Event \"Maia Kotlin Game\"]\n[White \"$white\"]\n[Black \"$black\"]\n[Result \"$result\"]\n\n$body $result".trim()
+        return "[Event "Maia Kotlin Game"]
+[White "$white"]
+[Black "$black"]
+[Result "$result"]
+
+$body $result".trim()
     }
 
     fun stepViewedPly(delta: Int) {
@@ -1163,10 +1211,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val humanName = currentUsername()
         val now = System.currentTimeMillis()
         val startTime = if (mode == "rated") now else null
         var pairings = TournamentController.createRoundRobin(
-            humanName = "You",
+            humanName = humanName,
             humanElo = uiState.tournamentElo.takeIf { it > 0 } ?: humanElo,
             bracket = bracket,
             maiaElos = bracket.maiaElos
@@ -1176,7 +1225,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (TournamentController.shouldSpawnHikaru(uiState.tournamentCompletedCount + 1, cadence = 3)) {
             pairings = TournamentController.injectHikaruPairing(
                 pairings = pairings,
-                humanName = "You",
+                humanName = humanName,
                 humanElo = uiState.tournamentElo
             )
             hikaruSpawned = true
@@ -1214,11 +1263,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             updatedElo = (updatedElo - unplayedHumanGames.size * 25).coerceAtLeast(100)
         }
 
+        val humanName = currentUsername()
         val nextCompleted = uiState.tournamentCompletedCount + 1
         saveTournamentMeta(elo = updatedElo, completedCount = nextCompleted)
 
         var pairings = TournamentController.createRoundRobin(
-            humanName = "You",
+            humanName = humanName,
             humanElo = updatedElo,
             bracket = currentBracket,
             maiaElos = currentBracket.maiaElos,
@@ -1229,7 +1279,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (TournamentController.shouldSpawnHikaru(nextCompleted + 1, cadence = 3)) {
             pairings = TournamentController.injectHikaruPairing(
                 pairings = pairings,
-                humanName = "You",
+                humanName = humanName,
                 humanElo = updatedElo
             )
             hikaruSpawned = true
@@ -1281,6 +1331,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         val allComplete = updatedPairings.isNotEmpty() && updatedPairings.all { it.result != null }
         if (uiState.tournamentMode == "unrated" && allComplete) {
+            val bracket = uiState.tournamentBracket ?: TournamentBracket.ClubCircuit
             val totalScore = updatedPairings.sumOf { p ->
                 when (p.result) {
                     "1-0" -> if (p.white.isHuman) 1.0 else 0.0
@@ -1292,23 +1343,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val humanGamesCount = updatedPairings.count { it.white.isHuman || it.black.isHuman }
             val record = UnratedTournamentRecord(
                 id = "unrated_${System.currentTimeMillis()}",
-                bracketTitle = uiState.tournamentBracket?.title ?: "Unknown",
+                bracketTitle = bracket.title,
                 completedAt = System.currentTimeMillis(),
                 score = totalScore,
                 gamesPlayed = humanGamesCount
             )
             val nextCompleted = uiState.tournamentCompletedCount + 1
             saveTournamentMeta(elo = newElo, completedCount = nextCompleted)
+            val restartedPairings = TournamentController.createRoundRobin(
+                humanName = currentUsername(),
+                humanElo = newElo,
+                bracket = bracket,
+                maiaElos = bracket.maiaElos,
+                shuffleSeats = false
+            )
             uiState = uiState.copy(
                 unratedTournaments = listOf(record) + uiState.unratedTournaments,
-                tournamentMode = null,
-                tournamentPairings = emptyList(),
+                tournamentMode = "unrated",
+                tournamentPairings = restartedPairings,
                 tournamentResults = emptyMap(),
-                tournamentBracket = null,
+                tournamentBracket = bracket,
                 tournamentStartTime = null,
                 tournamentTakebacksUsed = 0,
                 tournamentHikaruSpawned = false,
-                tournamentCompletedCount = nextCompleted
+                tournamentCompletedCount = nextCompleted,
+                tournamentPaused = false,
+                tournamentPausedAt = null
             )
             return
         }
@@ -1363,6 +1423,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         gameGeneration++
         clockJob?.cancel()
         val previousRating = uiState.playerRating
+        val username = currentUsername()
         val scoreForPlayer = when (result) {
             GameResult.WhiteWins -> if (uiState.playerIsWhite) 1.0 else 0.0
             GameResult.BlackWins -> if (!uiState.playerIsWhite) 1.0 else 0.0
@@ -1400,9 +1461,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val title = if (uiState.playerIsWhite) {
-            "You vs Maia (${uiState.targetElo})"
+            "$username vs Maia (${uiState.targetElo})"
         } else {
-            "Maia (${uiState.targetElo}) vs You"
+            "Maia (${uiState.targetElo}) vs $username"
         }
 
         val summary = CompletedGameSummary(
@@ -1503,12 +1564,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteGame(id: String) {
         val next = uiState.recentGames.filterNot { it.id == id }
-        uiState = uiState.copy(recentGames = next)
+        val nextSelected = uiState.selectedGameIds - id
+        uiState = uiState.copy(
+            recentGames = next,
+            selectedGameIds = nextSelected,
+            selectedGameId = if (uiState.selectedGameId == id) nextSelected.lastOrNull() else uiState.selectedGameId
+        )
         repository.delete(id)
     }
 
     fun selectGameForExport(gameId: String?) {
-        uiState = uiState.copy(selectedGameId = gameId)
+        if (gameId == null) {
+            uiState = uiState.copy(selectedGameId = null, selectedGameIds = emptySet())
+            return
+        }
+        toggleGameSelectionForExport(gameId)
+    }
+
+    fun toggleGameSelectionForExport(gameId: String) {
+        val next = if (gameId in uiState.selectedGameIds) {
+            uiState.selectedGameIds - gameId
+        } else {
+            uiState.selectedGameIds + gameId
+        }
+        uiState = uiState.copy(
+            selectedGameIds = next,
+            selectedGameId = next.lastOrNull()
+        )
     }
 
     fun setSoundEnabled(enabled: Boolean) {
@@ -1536,7 +1618,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             blitzHistory = freshHistory,
             rapidHistory = freshHistory,
             recentGames = emptyList(),
-            ratingHistory = freshHistory
+            ratingHistory = freshHistory,
+            selectedGameId = null,
+            selectedGameIds = emptySet()
         )
     }
 
